@@ -670,6 +670,124 @@ class InterSoccer_Program_Manager {
 	// Detail view
 	// =========================================================================
 
+	/**
+	 * Read-only course schedule for one variation in the Program Manager detail table.
+	 *
+	 * Reads stored variation meta only. Start is `_course_start_date`, end is `_end_date`,
+	 * and sessions are `_course_total_weeks`. This does not call
+	 * InterSoccer_Course::calculate_end_date() or preview_end_date(): calculate_end_date()
+	 * writes `_end_date`, and a detail view must not write on render.
+	 *
+	 * Dates are shown as Swiss DD/MM/YYYY via intersoccer_admin_format_date().
+	 * A blank start, a blank end, and missing sessions (empty or 0) are "Not set".
+	 * A stored date that does not parse is returned unchanged so the screen can show
+	 * it escaped, instead of failing.
+	 *
+	 * @param int $variation_id Variation ID.
+	 * @return array{start:string,end:string,sessions:string} Display text, not yet escaped.
+	 */
+	public static function course_variation_schedule_display($variation_id) {
+		$variation_id = (int) $variation_id;
+
+		return [
+			'start'    => self::format_course_schedule_date_for_display(get_post_meta($variation_id, '_course_start_date', true)),
+			'end'      => self::format_course_schedule_date_for_display(get_post_meta($variation_id, '_end_date', true)),
+			'sessions' => self::format_course_sessions_for_display(get_post_meta($variation_id, '_course_total_weeks', true)),
+		];
+	}
+
+	/**
+	 * Column headings for the read-only course schedule cells.
+	 *
+	 * @return string
+	 */
+	public static function render_course_schedule_column_headers() {
+		$labels = [
+			__('Start', 'intersoccer-product-variations'),
+			__('End', 'intersoccer-product-variations'),
+			__('Total Sessions', 'intersoccer-product-variations'),
+		];
+		$html = '';
+		foreach ($labels as $label) {
+			$html .= "\n\t\t\t\t\t\t\t<th>" . esc_html($label) . '</th>';
+		}
+
+		return $html;
+	}
+
+	/**
+	 * Read-only Start, End, and Total Sessions cells for one course variation.
+	 *
+	 * @param int $variation_id Variation ID.
+	 * @return string Escaped HTML.
+	 */
+	public static function render_course_variation_schedule_cells($variation_id) {
+		$display = self::course_variation_schedule_display($variation_id);
+		$cells   = [
+			'intersoccer-pm-course-start'    => $display['start'],
+			'intersoccer-pm-course-end'      => $display['end'],
+			'intersoccer-pm-course-sessions' => $display['sessions'],
+		];
+		$html = '';
+		foreach ($cells as $class => $text) {
+			$html .= "\n\t\t\t\t\t\t\t<td class=\"" . esc_attr($class) . '">' . esc_html($text) . '</td>';
+		}
+
+		return $html;
+	}
+
+	/**
+	 * @param mixed $value Stored date meta.
+	 * @return string
+	 */
+	private static function format_course_schedule_date_for_display($value) {
+		if (!is_string($value) && !is_numeric($value)) {
+			return __('Not set', 'intersoccer-product-variations');
+		}
+
+		$raw = trim((string) $value);
+		if ($raw === '') {
+			return __('Not set', 'intersoccer-product-variations');
+		}
+
+		if (function_exists('intersoccer_admin_format_date')) {
+			$formatted = intersoccer_admin_format_date($raw);
+			if (is_string($formatted) && $formatted !== '') {
+				return $formatted;
+			}
+		}
+
+		return $raw;
+	}
+
+	/**
+	 * @param mixed $value Stored `_course_total_weeks`.
+	 * @return string
+	 */
+	private static function format_course_sessions_for_display($value) {
+		if (is_int($value) || is_float($value)) {
+			$value = (string) $value;
+		}
+		if (!is_string($value)) {
+			return __('Not set', 'intersoccer-product-variations');
+		}
+
+		$raw = trim($value);
+		if ($raw === '' || $raw === '0') {
+			return __('Not set', 'intersoccer-product-variations');
+		}
+		if (preg_match('/^[0-9]+$/', $raw)) {
+			$sessions = (int) $raw;
+			if ($sessions <= 0) {
+				return __('Not set', 'intersoccer-product-variations');
+			}
+
+			return (string) $sessions;
+		}
+
+		return $raw;
+	}
+
 	private static function render_detail_view($product_id) {
 		$product = wc_get_product($product_id);
 		if (!$product || !$product->is_type('variable')) {
@@ -937,7 +1055,9 @@ class InterSoccer_Program_Manager {
 							<th><?php esc_html_e('Week', 'intersoccer-product-variations'); ?></th>
 							<th><?php esc_html_e('Start', 'intersoccer-product-variations'); ?></th>
 							<th><?php esc_html_e('End', 'intersoccer-product-variations'); ?></th>
-						<?php endif; ?>
+						<?php endif; if ($type === 'course') :
+							echo self::render_course_schedule_column_headers();
+						endif; ?>
 						<th><?php esc_html_e('Health', 'intersoccer-product-variations'); ?></th>
 						<th><?php esc_html_e('Issues', 'intersoccer-product-variations'); ?></th>
 					</tr>
@@ -1073,7 +1193,9 @@ class InterSoccer_Program_Manager {
 									<span class="intersoccer-pm-missing-dates" style="display:inline-block;margin-left:6px;color:#b32d2e;font-weight:600;"><?php echo esc_html($missing_dates_flag); ?></span>
 								<?php endif; ?>
 							</td>
-						<?php endif; ?>
+						<?php endif; if ($type === 'course') :
+							echo self::render_course_variation_schedule_cells((int) $var_id);
+						endif; ?>
 						<td>
 							<?php if ($var_result['is_healthy']) : ?>
 								<span style="color:green;">&#10003; <?php esc_html_e('Healthy', 'intersoccer-product-variations'); ?></span>
