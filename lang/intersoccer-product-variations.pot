@@ -1453,3 +1453,14 @@ msgid ""
 "rolled back were undone; conflicting rows were left as they are."
 msgstr ""
 
+msgid "Course variation %1$s: %2$s."
+msgstr ""
+
+msgid "The start date %1$s does not fall on a %2$s"
+msgstr ""
+
+msgid "These holiday dates do not fall on a %1$s or fall outside %2$s to %3$s: %4$s"
+msgstr ""
+
+msgid "These holiday dates do not fall on a %1$s: %2$s"
+msgstr ""

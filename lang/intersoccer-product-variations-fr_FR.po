@@ -1462,3 +1462,14 @@ msgid ""
 "rolled back were undone; conflicting rows were left as they are."
 msgstr ""
 
+msgid "Course variation %1$s: %2$s."
+msgstr "Variation de cours %1$s : %2$s."
+
+msgid "The start date %1$s does not fall on a %2$s"
+msgstr "La date de début %1$s ne tombe pas un %2$s"
+
+msgid "These holiday dates do not fall on a %1$s or fall outside %2$s to %3$s: %4$s"
+msgstr "Ces dates de congé ne tombent pas un %1$s ou sont en dehors de %2$s à %3$s : %4$s"
+
+msgid "These holiday dates do not fall on a %1$s: %2$s"
+msgstr "Ces dates de congé ne tombent pas un %1$s : %2$s"
