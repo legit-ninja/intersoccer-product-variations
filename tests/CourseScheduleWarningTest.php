@@ -22,6 +22,9 @@ class CourseScheduleWarningTest extends TestCase
     private const COURSE_TERM = 88001;
     private const CAMP_TERM = 88002;
 
+    /** @var array<int,int> */
+    private $extraProductIds = [];
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -29,7 +32,9 @@ class CourseScheduleWarningTest extends TestCase
         require_once dirname(__DIR__) . '/includes/admin-product-fields.php';
         $GLOBALS['intersoccer_course_schedule_warnings'] = [];
         $GLOBALS['intersoccer_test_meta_write_log'] = [];
+        unset($GLOBALS['intersoccer_test_meta_access_log']);
         $GLOBALS['intersoccer_test_doing_ajax'] = false;
+        $this->extraProductIds = [];
         $GLOBALS['intersoccer_test_is_admin'] = false;
         $GLOBALS['intersoccer_pv_test_determine_locale'] = 'en_US';
         unset($GLOBALS['intersoccer_test_current_screen'], $GLOBALS['intersoccer_test_user_caps'], $GLOBALS['intersoccer_test_the_id'], $GLOBALS['post']);
@@ -49,6 +54,12 @@ class CourseScheduleWarningTest extends TestCase
 
     protected function tearDown(): void
     {
+        foreach ($this->extraProductIds as $extra_id) {
+            unset($GLOBALS['intersoccer_test_products'][$extra_id]);
+            if (isset(MockMetaData::$data[$extra_id])) {
+                unset(MockMetaData::$data[$extra_id]);
+            }
+        }
         unset(
             $GLOBALS['intersoccer_test_products'][self::COURSE_ID],
             $GLOBALS['intersoccer_test_products'][self::CAMP_ID],
@@ -57,6 +68,7 @@ class CourseScheduleWarningTest extends TestCase
             $GLOBALS['intersoccer_test_terms'][self::CAMP_TERM],
             $GLOBALS['intersoccer_course_schedule_warnings'],
             $GLOBALS['intersoccer_test_meta_write_log'],
+            $GLOBALS['intersoccer_test_meta_access_log'],
             $GLOBALS['intersoccer_test_doing_ajax'],
             $GLOBALS['intersoccer_test_is_admin'],
             $GLOBALS['intersoccer_test_current_screen'],
@@ -66,6 +78,7 @@ class CourseScheduleWarningTest extends TestCase
             $GLOBALS['intersoccer_pv_test_determine_locale']
         );
         unset(MockFilters::$filters['gettext_intersoccer-product-variations']);
+        unset(MockFilters::$filters['ngettext_intersoccer-product-variations']);
         unset(
             $_POST['_course_start_date'],
             $_POST['_course_total_weeks'],
@@ -464,6 +477,223 @@ class CourseScheduleWarningTest extends TestCase
         $this->assertStringContainsString('06/01/2026', $html);
     }
 
+    public function testProductEditNoticePrimesPostMetaCacheOnceBeforeReads(): void
+    {
+        $ids = $this->openChildren([true, false, true]);
+        $GLOBALS['intersoccer_test_meta_access_log'] = [];
+        $GLOBALS['intersoccer_test_meta_write_log'] = [];
+
+        ob_start();
+        intersoccer_admin_notice_stored_course_schedule_warnings();
+        ob_end_clean();
+
+        $log = $GLOBALS['intersoccer_test_meta_access_log'];
+        $this->assertNotEmpty($log);
+        $this->assertSame('update_meta_cache', $log[0][0]);
+        $this->assertSame('post', $log[0][1]);
+        $this->assertSame($ids, $log[0][2]);
+
+        $cache_calls = 0;
+        $saw_read = false;
+        foreach ($log as $entry) {
+            if ($entry[0] === 'get_post_meta') {
+                $saw_read = true;
+            }
+            if ($entry[0] === 'update_meta_cache') {
+                $cache_calls++;
+                $this->assertFalse($saw_read);
+                $this->assertSame('post', $entry[1]);
+                $this->assertSame($ids, $entry[2]);
+            }
+        }
+        $this->assertSame(1, $cache_calls);
+        $this->assertTrue($saw_read);
+        $this->assertSame([], $GLOBALS['intersoccer_test_meta_write_log']);
+    }
+
+    public function testProductEditNoticeListsAtMostTenWarningVariations(): void
+    {
+        $ids = $this->openChildren(array_fill(0, 13, true));
+        $GLOBALS['intersoccer_test_meta_write_log'] = [];
+
+        ob_start();
+        intersoccer_admin_notice_stored_course_schedule_warnings();
+        $html = ob_get_clean();
+
+        $this->assertSame(11, substr_count($html, '<p>'));
+        $this->assertStringContainsString('and 3 more variations with schedule warnings.', $html);
+        $this->assertStringNotContainsString('and 3 more variation with a schedule warning.', $html);
+        foreach (array_slice($ids, 0, 10) as $id) {
+            $this->assertStringContainsString((string) $id, $html);
+        }
+        foreach (array_slice($ids, 10) as $id) {
+            $this->assertStringNotContainsString((string) $id, $html);
+        }
+        $this->assertLessThan(
+            strpos($html, 'and 3 more variations with schedule warnings.'),
+            strpos($html, (string) $ids[9])
+        );
+        $this->assertSame([], $GLOBALS['intersoccer_test_meta_write_log']);
+    }
+
+    public function testProductEditNoticeUsesTheSingularMoreLine(): void
+    {
+        $ids = $this->openChildren(array_fill(0, 11, true));
+
+        ob_start();
+        intersoccer_admin_notice_stored_course_schedule_warnings();
+        $html = ob_get_clean();
+
+        $this->assertSame(11, substr_count($html, '<p>'));
+        $this->assertStringContainsString('and 1 more variation with a schedule warning.', $html);
+        $this->assertStringNotContainsString('variations with schedule warnings.', $html);
+        $this->assertStringNotContainsString((string) $ids[10], $html);
+        $this->assertStringContainsString((string) $ids[9], $html);
+    }
+
+    public function testProductEditNoticeOmitsTheMoreLineAtTenWarnings(): void
+    {
+        $ids = $this->openChildren(array_fill(0, 10, true));
+
+        ob_start();
+        intersoccer_admin_notice_stored_course_schedule_warnings();
+        $html = ob_get_clean();
+
+        $this->assertSame(10, substr_count($html, '<p>'));
+        $this->assertStringNotContainsString('more variation', $html);
+        foreach ($ids as $id) {
+            $this->assertStringContainsString((string) $id, $html);
+        }
+    }
+
+    public function testProductEditNoticeOmitsTheMoreLineBelowTenWarnings(): void
+    {
+        $ids = $this->openChildren(array_fill(0, 3, true));
+
+        ob_start();
+        intersoccer_admin_notice_stored_course_schedule_warnings();
+        $html = ob_get_clean();
+
+        $this->assertSame(3, substr_count($html, '<p>'));
+        $this->assertStringNotContainsString('more variation', $html);
+        foreach ($ids as $id) {
+            $this->assertStringContainsString((string) $id, $html);
+        }
+    }
+
+    public function testProductEditNoticeDoesNotCountQuietVariations(): void
+    {
+        $flags = [true, false, true, false, true, false, true, false, true, true, true, true];
+        $ids = $this->openChildren($flags);
+
+        ob_start();
+        intersoccer_admin_notice_stored_course_schedule_warnings();
+        $html = ob_get_clean();
+
+        $this->assertSame(8, substr_count($html, '<p>'));
+        $this->assertStringNotContainsString('more variation', $html);
+        foreach ($ids as $index => $id) {
+            if ($flags[$index]) {
+                $this->assertStringContainsString((string) $id, $html);
+            } else {
+                $this->assertStringNotContainsString((string) $id, $html);
+            }
+        }
+    }
+
+    public function testProductEditNoticeCapsWarningVariationsAmongQuietChildren(): void
+    {
+        $flags = array_fill(0, 25, false);
+        $warn_at = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24];
+        foreach ($warn_at as $index) {
+            $flags[$index] = true;
+        }
+        $ids = $this->openChildren($flags);
+
+        ob_start();
+        intersoccer_admin_notice_stored_course_schedule_warnings();
+        $html = ob_get_clean();
+
+        $this->assertSame(11, substr_count($html, '<p>'));
+        $this->assertStringContainsString('and 3 more variations with schedule warnings.', $html);
+        foreach (array_slice($warn_at, 0, 10) as $index) {
+            $this->assertStringContainsString((string) $ids[$index], $html);
+        }
+        foreach (array_slice($warn_at, 10) as $index) {
+            $this->assertStringNotContainsString((string) $ids[$index], $html);
+        }
+        foreach ($flags as $index => $warn) {
+            if (!$warn) {
+                $this->assertStringNotContainsString((string) $ids[$index], $html);
+            }
+        }
+    }
+
+    public function testProductEditNoticeEscapesTheMoreLine(): void
+    {
+        $this->openChildren(array_fill(0, 13, true));
+        MockFilters::$filters['gettext_intersoccer-product-variations'] = static function ($translation, $text, $domain) {
+            unset($domain);
+            if ($text === 'Course variation %1$s: %2$s.') {
+                return 'Course variation %1$s: %2$s. <b>warn</b>';
+            }
+            return $translation;
+        };
+        MockFilters::$filters['ngettext_intersoccer-product-variations'] = static function ($translation, $single, $plural, $number, $domain) {
+            unset($translation, $single, $plural, $domain);
+            if ((int) $number === 1) {
+                return 'and %d more <b>variation</b> with a schedule warning.';
+            }
+            return 'and %d more <b>variations</b> with schedule warnings.';
+        };
+
+        ob_start();
+        intersoccer_admin_notice_stored_course_schedule_warnings();
+        $html = ob_get_clean();
+        unset(MockFilters::$filters['gettext_intersoccer-product-variations']);
+        unset(MockFilters::$filters['ngettext_intersoccer-product-variations']);
+
+        $this->assertStringContainsString('and 3 more &lt;b&gt;variations&lt;/b&gt; with schedule warnings.', $html);
+        $this->assertStringContainsString('&lt;b&gt;warn&lt;/b&gt;', $html);
+        $this->assertStringNotContainsString('<b>', $html);
+        $this->assertStringNotContainsString('</b>', $html);
+    }
+
+    public function testAjaxNoticePrintsEveryQueuedScheduleWarning(): void
+    {
+        $GLOBALS['intersoccer_test_doing_ajax'] = true;
+        $ids = [];
+        for ($i = 0; $i < 13; $i++) {
+            $id = 89100 + $i;
+            $this->rememberProduct($id, 'course', 0);
+            update_post_meta($id, 'attribute_pa_course-day', 'monday');
+            update_post_meta($id, '_course_start_date', '2026-01-06');
+            update_post_meta($id, '_end_date', '2026-01-26');
+            update_post_meta($id, '_course_holiday_dates', []);
+            $this->extraProductIds[] = $id;
+            $ids[] = $id;
+        }
+        $GLOBALS['intersoccer_test_meta_write_log'] = [];
+        foreach ($ids as $id) {
+            intersoccer_flag_course_schedule_warnings($id, 0);
+        }
+        $this->assertCount(13, $GLOBALS['intersoccer_course_schedule_warnings']);
+
+        ob_start();
+        intersoccer_echo_course_schedule_warnings(self::PARENT_ID);
+        $html = ob_get_clean();
+
+        $this->assertSame(13, substr_count($html, '<p>'));
+        $this->assertStringContainsString('id="intersoccer-course-schedule-warning"', $html);
+        $this->assertStringNotContainsString('schedule warning', $html);
+        $this->assertStringNotContainsString('id="intersoccer-stored-course-schedule-warning"', $html);
+        foreach ($ids as $id) {
+            $this->assertStringContainsString((string) $id, $html);
+        }
+        $this->assertSame([], $GLOBALS['intersoccer_course_schedule_warnings']);
+        $this->assertSame([], $GLOBALS['intersoccer_test_meta_write_log']);
+    }
+
     public function testCourseSaveStillCompletesWhenTheScheduleDoesNotMatch(): void
     {
         if (!function_exists('wc_delete_product_transients')) {
@@ -504,6 +734,36 @@ class CourseScheduleWarningTest extends TestCase
         update_post_meta(self::COURSE_ID, '_course_start_date', $start);
         update_post_meta(self::COURSE_ID, '_end_date', $end);
         update_post_meta(self::COURSE_ID, '_course_holiday_dates', $holidays);
+    }
+
+    /**
+     * @param array<int,bool> $warn_flags
+     * @return array<int,int> Child ids in the same order.
+     */
+    private function openChildren(array $warn_flags): array
+    {
+        $ids = [];
+        $index = 0;
+        foreach ($warn_flags as $warn) {
+            $index++;
+            $id = 89000 + $index;
+            $this->rememberProduct($id, 'course', self::PARENT_ID);
+            if ($warn) {
+                update_post_meta($id, 'attribute_pa_course-day', 'monday');
+                update_post_meta($id, '_course_start_date', '2026-01-06');
+                update_post_meta($id, '_end_date', '2026-01-26');
+                update_post_meta($id, '_course_holiday_dates', []);
+            } else {
+                update_post_meta($id, 'attribute_pa_course-day', '');
+                update_post_meta($id, '_course_start_date', '');
+                update_post_meta($id, '_end_date', '');
+                update_post_meta($id, '_course_holiday_dates', []);
+            }
+            $ids[] = $id;
+            $this->extraProductIds[] = $id;
+        }
+        $this->openVariableProduct(self::PARENT_ID, $ids);
+        return $ids;
     }
 
     /**

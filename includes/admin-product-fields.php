@@ -825,7 +825,9 @@ function intersoccer_echo_course_schedule_warning_markup(array $messages, $eleme
  * Read-only warning on the product edit screen, from stored variation meta.
  *
  * Shown on page load (including after Update) for a user who can edit that
- * product. No query argument, transient, option, or other write.
+ * product. No query argument, transient, option, or other write. One
+ * update_meta_cache() call fills the in-memory post meta cache for the
+ * child variations. At most ten variations that have a warning are listed.
  *
  * @return void
  */
@@ -871,12 +873,38 @@ function intersoccer_admin_notice_stored_course_schedule_warnings() {
     if (!is_array($children) || $children === []) {
         return;
     }
+    if (function_exists('update_meta_cache')) {
+        update_meta_cache('post', $children);
+    }
 
+    $warning_limit = 10;
     $messages = [];
+    $warning_count = 0;
     foreach ($children as $child_id) {
-        foreach (intersoccer_stored_course_schedule_warning_messages($child_id) as $message) {
+        $child_messages = intersoccer_stored_course_schedule_warning_messages($child_id);
+        if ($child_messages === []) {
+            continue;
+        }
+        $warning_count++;
+        if ($warning_count > $warning_limit) {
+            continue;
+        }
+        foreach ($child_messages as $message) {
             $messages[] = $message;
         }
+    }
+    $more = $warning_count - $warning_limit;
+    if ($more > 0) {
+        $messages[] = sprintf(
+            /* translators: %d: number of additional variations with a schedule warning. */
+            _n(
+                'and %d more variation with a schedule warning.',
+                'and %d more variations with schedule warnings.',
+                $more,
+                'intersoccer-product-variations'
+            ),
+            $more
+        );
     }
     intersoccer_echo_course_schedule_warning_markup(
         $messages,
