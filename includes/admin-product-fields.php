@@ -703,58 +703,10 @@ function intersoccer_course_schedule_warnings($variation_label, $course_day, $st
 }
 
 /**
- * Same course check as intersoccer_save_course_variation_fields().
- *
- * @param int $variation_id
- * @return bool
- */
-function intersoccer_admin_variation_is_course($variation_id) {
-    $variation_id = (int) $variation_id;
-    if ($variation_id <= 0 || !function_exists('wc_get_product') || !function_exists('get_term_by')) {
-        return false;
-    }
-    $product = wc_get_product($variation_id);
-    if (!$product || !is_object($product) || !method_exists($product, 'get_attributes')) {
-        return false;
-    }
-    $attributes = $product->get_attributes();
-    if (is_array($attributes) && isset($attributes['pa_activity-type']) && is_string($attributes['pa_activity-type'])) {
-        $term = get_term_by('slug', $attributes['pa_activity-type'], 'pa_activity-type');
-        if ($term && isset($term->slug) && $term->slug === 'course') {
-            return true;
-        }
-    }
-    if (!method_exists($product, 'get_parent_id')) {
-        return false;
-    }
-    $parent = wc_get_product($product->get_parent_id());
-    if (!$parent || !is_object($parent) || !method_exists($parent, 'get_attributes')) {
-        return false;
-    }
-    $parent_attributes = $parent->get_attributes();
-    if (!is_array($parent_attributes) || !isset($parent_attributes['pa_activity-type'])) {
-        return false;
-    }
-    $activity = $parent_attributes['pa_activity-type'];
-    $option_id = null;
-    if (is_array($activity) && isset($activity['options'][0])) {
-        $option_id = $activity['options'][0];
-    } elseif (is_object($activity)) {
-        try {
-            $option_id = $activity['options'][0] ?? null;
-        } catch (Throwable $e) {
-            $option_id = null;
-        }
-    }
-    if ($option_id === null || $option_id === '') {
-        return false;
-    }
-    $term = get_term_by('id', $option_id, 'pa_activity-type');
-    return (bool) ($term && isset($term->slug) && $term->slug === 'course');
-}
-
-/**
  * Warnings for one variation from the meta already stored. Reads only.
+ *
+ * The course day and dates decide. Activity type is not checked, so a camp
+ * with no course day and no start date stays quiet.
  *
  * @param int $variation_id
  * @return array<int,string>
@@ -762,9 +714,6 @@ function intersoccer_admin_variation_is_course($variation_id) {
 function intersoccer_stored_course_schedule_warning_messages($variation_id) {
     $variation_id = (int) $variation_id;
     if ($variation_id <= 0 || !function_exists('get_post_meta')) {
-        return [];
-    }
-    if (!intersoccer_admin_variation_is_course($variation_id)) {
         return [];
     }
     return intersoccer_course_schedule_warnings(

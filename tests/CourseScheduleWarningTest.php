@@ -150,25 +150,48 @@ class CourseScheduleWarningTest extends TestCase
         $this->assertStringContainsString('Monday', $queued[0]);
     }
 
-    public function testCampVariationDoesNothing(): void
+    public function testCampWithoutCourseScheduleIsQuiet(): void
+    {
+        update_post_meta(self::CAMP_ID, 'attribute_pa_course-day', '');
+        update_post_meta(self::CAMP_ID, '_course_start_date', '');
+        update_post_meta(self::CAMP_ID, '_end_date', '');
+        update_post_meta(self::CAMP_ID, '_course_holiday_dates', []);
+        $GLOBALS['intersoccer_test_meta_write_log'] = [];
+        $this->openVariableProduct(self::PARENT_ID, [self::CAMP_ID]);
+
+        $result = intersoccer_flag_course_schedule_warnings(self::CAMP_ID, 0);
+        ob_start();
+        intersoccer_admin_notice_stored_course_schedule_warnings();
+        $html = ob_get_clean();
+
+        $this->assertNull($result);
+        $this->assertSame([], $GLOBALS['intersoccer_course_schedule_warnings']);
+        $this->assertSame('', $html);
+        $this->assertSame([], $GLOBALS['intersoccer_test_meta_write_log']);
+    }
+
+    public function testCampThatCarriesCourseScheduleDataWarns(): void
     {
         update_post_meta(self::CAMP_ID, 'attribute_pa_course-day', 'monday');
         update_post_meta(self::CAMP_ID, '_course_start_date', '2026-01-06');
         update_post_meta(self::CAMP_ID, '_end_date', '2026-01-26');
-        update_post_meta(self::CAMP_ID, '_course_holiday_dates', ['2026-01-07']);
+        update_post_meta(self::CAMP_ID, '_course_holiday_dates', []);
         $GLOBALS['intersoccer_test_meta_write_log'] = [];
+        $this->openVariableProduct(self::PARENT_ID, [self::CAMP_ID]);
 
-        $result = intersoccer_flag_course_schedule_warnings(self::CAMP_ID, 0);
+        intersoccer_flag_course_schedule_warnings(self::CAMP_ID, 0);
+        ob_start();
+        intersoccer_admin_notice_stored_course_schedule_warnings();
+        $html = ob_get_clean();
 
-        $this->assertNull($result);
-        $this->assertSame([], $GLOBALS['intersoccer_course_schedule_warnings']);
+        $this->assertCount(1, $GLOBALS['intersoccer_course_schedule_warnings']);
+        $this->assertStringContainsString('Monday', $html);
         $this->assertSame([], $GLOBALS['intersoccer_test_meta_write_log']);
     }
 
-    public function testParentCourseAttributeIsRecognized(): void
+    public function testStoredScheduleWarnsWithoutACourseActivityType(): void
     {
-        $this->rememberParentCourse(self::PARENT_ID);
-        $GLOBALS['intersoccer_test_products'][self::COURSE_ID] = new CourseScheduleWarningProduct(self::COURSE_ID, [], self::PARENT_ID);
+        $GLOBALS['intersoccer_test_products'][self::COURSE_ID] = new CourseScheduleWarningProduct(self::COURSE_ID, [], 0);
         update_post_meta(self::COURSE_ID, 'attribute_pa_course-day', 'monday');
         update_post_meta(self::COURSE_ID, '_course_start_date', '2026-01-06');
         update_post_meta(self::COURSE_ID, '_end_date', '2026-01-26');
@@ -353,22 +376,6 @@ class CourseScheduleWarningTest extends TestCase
         $this->assertStringContainsString('06/01/2026', $html);
     }
 
-    public function testParentCourseAttributeObjectIsRecognized(): void
-    {
-        $this->rememberParentCourseObject(self::PARENT_ID);
-        $GLOBALS['intersoccer_test_products'][self::COURSE_ID] = new CourseScheduleWarningProduct(self::COURSE_ID, [], self::PARENT_ID);
-        update_post_meta(self::COURSE_ID, 'attribute_pa_course-day', 'monday');
-        update_post_meta(self::COURSE_ID, '_course_start_date', '2026-01-06');
-        update_post_meta(self::COURSE_ID, '_end_date', '2026-01-26');
-        update_post_meta(self::COURSE_ID, '_course_holiday_dates', []);
-        $GLOBALS['intersoccer_test_meta_write_log'] = [];
-
-        intersoccer_flag_course_schedule_warnings(self::COURSE_ID, 0);
-
-        $this->assertCount(1, $GLOBALS['intersoccer_course_schedule_warnings']);
-        $this->assertSame([], $GLOBALS['intersoccer_test_meta_write_log']);
-    }
-
     public function testCourseSaveStillCompletesWhenTheScheduleDoesNotMatch(): void
     {
         if (!function_exists('wc_delete_product_transients')) {
@@ -442,51 +449,6 @@ class CourseScheduleWarningTest extends TestCase
         );
     }
 
-    private function rememberParentCourse(int $parent_id): void
-    {
-        $GLOBALS['intersoccer_test_products'][$parent_id] = new CourseScheduleWarningProduct(
-            $parent_id,
-            ['pa_activity-type' => ['options' => [self::COURSE_TERM]]],
-            0
-        );
-    }
-
-    private function rememberParentCourseObject(int $parent_id): void
-    {
-        $GLOBALS['intersoccer_test_products'][$parent_id] = new CourseScheduleWarningProduct(
-            $parent_id,
-            ['pa_activity-type' => new CourseScheduleWarningAttribute(self::COURSE_TERM)],
-            0
-        );
-    }
-}
-
-class CourseScheduleWarningAttribute implements ArrayAccess
-{
-    private $options;
-
-    public function __construct(int $term_id)
-    {
-        $this->options = [$term_id];
-    }
-
-    public function offsetExists(mixed $offset): bool
-    {
-        return $offset === 'options';
-    }
-
-    public function offsetGet(mixed $offset): mixed
-    {
-        return $offset === 'options' ? $this->options : null;
-    }
-
-    public function offsetSet(mixed $offset, mixed $value): void
-    {
-    }
-
-    public function offsetUnset(mixed $offset): void
-    {
-    }
 }
 
 class CourseScheduleWarningProduct
