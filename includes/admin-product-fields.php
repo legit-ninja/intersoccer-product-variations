@@ -732,14 +732,24 @@ function intersoccer_admin_variation_is_course($variation_id) {
         return false;
     }
     $parent_attributes = $parent->get_attributes();
-    if (!is_array($parent_attributes) || !isset($parent_attributes['pa_activity-type']) || !is_array($parent_attributes['pa_activity-type'])) {
+    if (!is_array($parent_attributes) || !isset($parent_attributes['pa_activity-type'])) {
         return false;
     }
     $activity = $parent_attributes['pa_activity-type'];
-    if (!isset($activity['options']) || !is_array($activity['options']) || !isset($activity['options'][0])) {
+    $option_id = null;
+    if (is_array($activity) && isset($activity['options'][0])) {
+        $option_id = $activity['options'][0];
+    } elseif (is_object($activity)) {
+        try {
+            $option_id = $activity['options'][0] ?? null;
+        } catch (Throwable $e) {
+            $option_id = null;
+        }
+    }
+    if ($option_id === null || $option_id === '') {
         return false;
     }
-    $term = get_term_by('id', $activity['options'][0], 'pa_activity-type');
+    $term = get_term_by('id', $option_id, 'pa_activity-type');
     return (bool) ($term && isset($term->slug) && $term->slug === 'course');
 }
 

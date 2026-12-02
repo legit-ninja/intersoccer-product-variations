@@ -220,6 +220,22 @@ class CourseScheduleWarningTest extends TestCase
         $this->assertStringContainsString('&lt;script&gt;', $html);
     }
 
+    public function testParentCourseAttributeObjectIsRecognized(): void
+    {
+        $this->rememberParentCourseObject(self::PARENT_ID);
+        $GLOBALS['intersoccer_test_products'][self::COURSE_ID] = new CourseScheduleWarningProduct(self::COURSE_ID, [], self::PARENT_ID);
+        update_post_meta(self::COURSE_ID, 'attribute_pa_course-day', 'monday');
+        update_post_meta(self::COURSE_ID, '_course_start_date', '2026-01-06');
+        update_post_meta(self::COURSE_ID, '_end_date', '2026-01-26');
+        update_post_meta(self::COURSE_ID, '_course_holiday_dates', []);
+        $GLOBALS['intersoccer_test_meta_write_log'] = [];
+
+        intersoccer_flag_course_schedule_warnings(self::COURSE_ID, 0);
+
+        $this->assertCount(1, $GLOBALS['intersoccer_course_schedule_warnings']);
+        $this->assertSame([], $GLOBALS['intersoccer_test_meta_write_log']);
+    }
+
     public function testCourseSaveStillCompletesWhenTheScheduleDoesNotMatch(): void
     {
         if (!function_exists('wc_delete_product_transients')) {
@@ -278,6 +294,43 @@ class CourseScheduleWarningTest extends TestCase
             ['pa_activity-type' => ['options' => [self::COURSE_TERM]]],
             0
         );
+    }
+
+    private function rememberParentCourseObject(int $parent_id): void
+    {
+        $GLOBALS['intersoccer_test_products'][$parent_id] = new CourseScheduleWarningProduct(
+            $parent_id,
+            ['pa_activity-type' => new CourseScheduleWarningAttribute(self::COURSE_TERM)],
+            0
+        );
+    }
+}
+
+class CourseScheduleWarningAttribute implements ArrayAccess
+{
+    private $options;
+
+    public function __construct(int $term_id)
+    {
+        $this->options = [$term_id];
+    }
+
+    public function offsetExists(mixed $offset): bool
+    {
+        return $offset === 'options';
+    }
+
+    public function offsetGet(mixed $offset): mixed
+    {
+        return $offset === 'options' ? $this->options : null;
+    }
+
+    public function offsetSet(mixed $offset, mixed $value): void
+    {
+    }
+
+    public function offsetUnset(mixed $offset): void
+    {
     }
 }
 
