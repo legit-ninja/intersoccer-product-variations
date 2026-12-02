@@ -754,6 +754,29 @@ function intersoccer_admin_variation_is_course($variation_id) {
 }
 
 /**
+ * Warnings for one variation from the meta already stored. Reads only.
+ *
+ * @param int $variation_id
+ * @return array<int,string>
+ */
+function intersoccer_stored_course_schedule_warning_messages($variation_id) {
+    $variation_id = (int) $variation_id;
+    if ($variation_id <= 0 || !function_exists('get_post_meta')) {
+        return [];
+    }
+    if (!intersoccer_admin_variation_is_course($variation_id)) {
+        return [];
+    }
+    return intersoccer_course_schedule_warnings(
+        (string) $variation_id,
+        get_post_meta($variation_id, 'attribute_pa_course-day', true),
+        get_post_meta($variation_id, '_course_start_date', true),
+        get_post_meta($variation_id, '_end_date', true),
+        get_post_meta($variation_id, '_course_holiday_dates', true)
+    );
+}
+
+/**
  * Queue a warning after a course variation save. Does not change the save result.
  *
  * @param int $variation_id
@@ -762,17 +785,7 @@ function intersoccer_admin_variation_is_course($variation_id) {
  */
 function intersoccer_flag_course_schedule_warnings($variation_id, $loop) {
     unset($loop);
-    $variation_id = (int) $variation_id;
-    if (!intersoccer_admin_variation_is_course($variation_id) || !function_exists('get_post_meta')) {
-        return;
-    }
-    $messages = intersoccer_course_schedule_warnings(
-        (string) $variation_id,
-        get_post_meta($variation_id, 'attribute_pa_course-day', true),
-        get_post_meta($variation_id, '_course_start_date', true),
-        get_post_meta($variation_id, '_end_date', true),
-        get_post_meta($variation_id, '_course_holiday_dates', true)
-    );
+    $messages = intersoccer_stored_course_schedule_warning_messages($variation_id);
     if ($messages === []) {
         return;
     }
@@ -819,71 +832,98 @@ function intersoccer_echo_course_schedule_warnings($product_id) {
     if (function_exists('wp_doing_ajax') && !wp_doing_ajax()) {
         return;
     }
-    $messages = intersoccer_take_course_schedule_warnings();
-    if ($messages === []) {
-        return;
-    }
-    echo '<div class="notice notice-warning" id="intersoccer-course-schedule-warning">';
-    foreach ($messages as $message) {
-        echo '<p>' . esc_html($message) . '</p>';
-    }
-    echo '</div>';
+    intersoccer_echo_course_schedule_warning_markup(
+        intersoccer_take_course_schedule_warnings(),
+        'intersoccer-course-schedule-warning'
+    );
 }
 add_action('woocommerce_ajax_save_product_variations', 'intersoccer_echo_course_schedule_warnings');
 
 /**
- * Product Update saves variations via AJAX first (that response is discarded)
- * and then redirects. Carry the warning on the redirect URL. No option or
- * transient is written.
+ * Same notice markup as the variation AJAX save, with its own element id so a
+ * page-load notice and the AJAX notice are not the same node.
  *
- * @param mixed $location
- * @return mixed
+ * @param array<int,string> $messages
+ * @param string            $element_id
+ * @return void
  */
-function intersoccer_course_schedule_warning_redirect($location) {
-    $messages = intersoccer_take_course_schedule_warnings();
-    if ($messages === [] || !is_string($location) || $location === '') {
-        return $location;
+function intersoccer_echo_course_schedule_warning_markup(array $messages, $element_id) {
+    if ($messages === [] || (string) $element_id === '') {
+        return;
     }
-    $pair = 'intersoccer_course_schedule_warning=' . rawurlencode(implode(' ', $messages));
-    $hash = '';
-    $hash_pos = strpos($location, '#');
-    if ($hash_pos !== false) {
-        $hash = substr($location, $hash_pos);
-        $location = substr($location, 0, $hash_pos);
+    echo '<div class="notice notice-warning" id="' . esc_attr((string) $element_id) . '">';
+    foreach ($messages as $message) {
+        if (!is_string($message) || $message === '') {
+            continue;
+        }
+        echo '<p>' . esc_html($message) . '</p>';
     }
-    $location .= (strpos($location, '?') === false ? '?' : '&') . $pair;
-    return $location . $hash;
+    echo '</div>';
 }
-add_filter('redirect_post_location', 'intersoccer_course_schedule_warning_redirect');
 
 /**
- * Warning after a full product update redirect. Not an error.
+ * Read-only warning on the product edit screen, from stored variation meta.
+ *
+ * Shown on page load (including after Update) for a user who can edit that
+ * product. No query argument, transient, option, or other write.
  *
  * @return void
  */
-function intersoccer_admin_notice_course_schedule_warning() {
-    if (function_exists('is_admin') && !is_admin()) {
+function intersoccer_admin_notice_stored_course_schedule_warnings() {
+    if (!function_exists('get_current_screen')) {
         return;
     }
-    if (function_exists('current_user_can') && !current_user_can('manage_woocommerce')) {
+    $screen = get_current_screen();
+    if (!is_object($screen)) {
         return;
     }
-    if (empty($_GET['intersoccer_course_schedule_warning']) || is_array($_GET['intersoccer_course_schedule_warning'])) {
+    $base = isset($screen->base) ? (string) $screen->base : '';
+    $post_type = isset($screen->post_type) ? (string) $screen->post_type : '';
+    if ($base !== 'post' || $post_type !== 'product') {
         return;
     }
-    if (function_exists('get_current_screen')) {
-        $screen = get_current_screen();
-        if ($screen && isset($screen->post_type) && $screen->post_type !== '' && $screen->post_type !== 'product') {
-            return;
+
+    $product_id = 0;
+    global $post;
+    if (is_object($post) && isset($post->ID)) {
+        $product_id = (int) $post->ID;
+    }
+    if ($product_id <= 0 && function_exists('get_the_ID')) {
+        $product_id = (int) get_the_ID();
+    }
+    if ($product_id <= 0) {
+        return;
+    }
+    if (!function_exists('current_user_can') || !current_user_can('edit_post', $product_id)) {
+        return;
+    }
+    if (!function_exists('wc_get_product')) {
+        return;
+    }
+    $product = wc_get_product($product_id);
+    if (!is_object($product) || !method_exists($product, 'is_type') || !$product->is_type('variable')) {
+        return;
+    }
+    if (!method_exists($product, 'get_children')) {
+        return;
+    }
+    $children = $product->get_children();
+    if (!is_array($children) || $children === []) {
+        return;
+    }
+
+    $messages = [];
+    foreach ($children as $child_id) {
+        foreach (intersoccer_stored_course_schedule_warning_messages($child_id) as $message) {
+            $messages[] = $message;
         }
     }
-    $raw = function_exists('wp_unslash') ? wp_unslash($_GET['intersoccer_course_schedule_warning']) : $_GET['intersoccer_course_schedule_warning'];
-    if (!is_string($raw) || $raw === '') {
-        return;
-    }
-    echo '<div class="notice notice-warning is-dismissible"><p>' . esc_html($raw) . '</p></div>';
+    intersoccer_echo_course_schedule_warning_markup(
+        $messages,
+        'intersoccer-stored-course-schedule-warning'
+    );
 }
-add_action('admin_notices', 'intersoccer_admin_notice_course_schedule_warning');
+add_action('admin_notices', 'intersoccer_admin_notice_stored_course_schedule_warnings');
 
 /**
  * Add Late Pick Up option to camp variation options

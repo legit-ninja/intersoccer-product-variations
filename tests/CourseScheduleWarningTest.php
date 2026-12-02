@@ -22,7 +22,8 @@ class CourseScheduleWarningTest extends TestCase
         $GLOBALS['intersoccer_test_meta_write_log'] = [];
         $GLOBALS['intersoccer_test_doing_ajax'] = false;
         $GLOBALS['intersoccer_test_is_admin'] = false;
-        unset($_GET['intersoccer_course_schedule_warning']);
+        $GLOBALS['intersoccer_pv_test_determine_locale'] = 'en_US';
+        unset($GLOBALS['intersoccer_test_current_screen'], $GLOBALS['intersoccer_test_user_caps'], $GLOBALS['intersoccer_test_the_id'], $GLOBALS['post']);
         $this->rememberProduct(self::COURSE_ID, 'course', 0);
         $this->rememberProduct(self::CAMP_ID, 'camp', 0);
         $GLOBALS['intersoccer_test_terms'][self::COURSE_TERM] = [
@@ -48,10 +49,15 @@ class CourseScheduleWarningTest extends TestCase
             $GLOBALS['intersoccer_course_schedule_warnings'],
             $GLOBALS['intersoccer_test_meta_write_log'],
             $GLOBALS['intersoccer_test_doing_ajax'],
-            $GLOBALS['intersoccer_test_is_admin']
+            $GLOBALS['intersoccer_test_is_admin'],
+            $GLOBALS['intersoccer_test_current_screen'],
+            $GLOBALS['intersoccer_test_user_caps'],
+            $GLOBALS['intersoccer_test_the_id'],
+            $GLOBALS['post'],
+            $GLOBALS['intersoccer_pv_test_determine_locale']
         );
+        unset(MockFilters::$filters['gettext_intersoccer-product-variations']);
         unset(
-            $_GET['intersoccer_course_schedule_warning'],
             $_POST['_course_start_date'],
             $_POST['_course_total_weeks'],
             $_POST['_course_weekly_discount']
@@ -192,32 +198,159 @@ class CourseScheduleWarningTest extends TestCase
         $this->assertSame([], $GLOBALS['intersoccer_course_schedule_warnings']);
     }
 
-    public function testProductUpdateRedirectCarriesTheWarningWithoutWriting(): void
+    public function testProductEditNoticeShowsStoredMismatchEscaped(): void
     {
-        $this->seedCourseMeta('monday', '2026-01-06', '2026-01-26', ['2026-02-02']);
+        $this->seedCourseMeta('monday', '2026-01-06', '2026-01-26', ['2026-01-07']);
+        $this->openVariableProduct(self::PARENT_ID, [self::COURSE_ID]);
+        MockFilters::$filters['gettext_intersoccer-product-variations'] = static function ($translation, $text, $domain) {
+            unset($domain);
+            if ($text === 'Course variation %1$s: %2$s.') {
+                return 'Course variation %1$s: %2$s. <script>alert(1)</script>';
+            }
+            return $translation;
+        };
         $GLOBALS['intersoccer_test_meta_write_log'] = [];
-        intersoccer_flag_course_schedule_warnings(self::COURSE_ID, 0);
-
-        $location = intersoccer_course_schedule_warning_redirect('post.php?post=1&action=edit');
-
-        $this->assertStringContainsString('intersoccer_course_schedule_warning=', $location);
-        $this->assertStringContainsString(rawurlencode('Monday'), $location);
-        $this->assertSame([], $GLOBALS['intersoccer_test_meta_write_log']);
-        $this->assertSame([], $GLOBALS['intersoccer_course_schedule_warnings']);
-    }
-
-    public function testRedirectNoticeEscapesTheMessage(): void
-    {
-        $GLOBALS['intersoccer_test_is_admin'] = true;
-        $_GET['intersoccer_course_schedule_warning'] = '<script>alert(1)</script>';
 
         ob_start();
-        intersoccer_admin_notice_course_schedule_warning();
+        intersoccer_admin_notice_stored_course_schedule_warnings();
         $html = ob_get_clean();
+        unset(MockFilters::$filters['gettext_intersoccer-product-variations']);
 
+        $this->assertSame(1, substr_count($html, 'id="intersoccer-stored-course-schedule-warning"'));
+        $this->assertStringNotContainsString('id="intersoccer-course-schedule-warning"', $html);
+        $this->assertSame(1, substr_count($html, '<p>'));
         $this->assertStringContainsString('notice-warning', $html);
+        $this->assertStringContainsString('06/01/2026', $html);
+        $this->assertStringContainsString('07/01/2026', $html);
+        $this->assertStringContainsString('Monday', $html);
         $this->assertStringNotContainsString('<script>', $html);
         $this->assertStringContainsString('&lt;script&gt;', $html);
+        $this->assertSame([], $GLOBALS['intersoccer_test_meta_write_log']);
+    }
+
+    public function testProductEditNoticeIsQuietWhenScheduleMatches(): void
+    {
+        $this->seedCourseMeta('monday', '2026-01-05', '2026-01-26', ['2026-01-12']);
+        $this->openVariableProduct(self::PARENT_ID, [self::COURSE_ID]);
+        $GLOBALS['intersoccer_test_meta_write_log'] = [];
+
+        ob_start();
+        intersoccer_admin_notice_stored_course_schedule_warnings();
+        $html = ob_get_clean();
+
+        $this->assertSame('', $html);
+        $this->assertSame([], $GLOBALS['intersoccer_test_meta_write_log']);
+    }
+
+    public function testProductEditNoticeIsQuietOffTheProductScreen(): void
+    {
+        $this->seedCourseMeta('monday', '2026-01-06', '2026-01-26', ['2026-01-07']);
+        $this->openVariableProduct(self::PARENT_ID, [self::COURSE_ID]);
+        $GLOBALS['intersoccer_test_current_screen'] = (object) [
+            'base' => 'edit',
+            'post_type' => 'product',
+        ];
+
+        ob_start();
+        intersoccer_admin_notice_stored_course_schedule_warnings();
+        $list = ob_get_clean();
+
+        $GLOBALS['intersoccer_test_current_screen'] = (object) [
+            'base' => 'dashboard',
+            'post_type' => '',
+        ];
+        ob_start();
+        intersoccer_admin_notice_stored_course_schedule_warnings();
+        $dashboard = ob_get_clean();
+
+        $GLOBALS['intersoccer_test_current_screen'] = null;
+        ob_start();
+        intersoccer_admin_notice_stored_course_schedule_warnings();
+        $missing = ob_get_clean();
+
+        $this->assertSame('', $list);
+        $this->assertSame('', $dashboard);
+        $this->assertSame('', $missing);
+    }
+
+    public function testProductEditNoticeIsQuietWithoutEditCapability(): void
+    {
+        $this->seedCourseMeta('monday', '2026-01-06', '2026-01-26', ['2026-01-07']);
+        $this->openVariableProduct(self::PARENT_ID, [self::COURSE_ID]);
+        $GLOBALS['intersoccer_test_user_caps'] = ['edit_post' => false];
+
+        ob_start();
+        intersoccer_admin_notice_stored_course_schedule_warnings();
+        $html = ob_get_clean();
+
+        $this->assertSame('', $html);
+    }
+
+    public function testProductEditNoticeDoesNotWrite(): void
+    {
+        $this->seedCourseMeta('monday', '2026-01-06', '2026-01-26', ['2026-02-02']);
+        $this->openVariableProduct(self::PARENT_ID, [self::COURSE_ID]);
+        $meta_before = MockMetaData::$data;
+        $terms_before = $GLOBALS['intersoccer_test_product_terms'] ?? null;
+        $options_before = $GLOBALS['intersoccer_test_options'] ?? null;
+        $transients_before = $GLOBALS['intersoccer_test_transients'] ?? null;
+        $GLOBALS['intersoccer_test_meta_write_log'] = [];
+
+        ob_start();
+        intersoccer_admin_notice_stored_course_schedule_warnings();
+        ob_end_clean();
+
+        $this->assertSame([], $GLOBALS['intersoccer_test_meta_write_log']);
+        $this->assertSame($meta_before, MockMetaData::$data);
+        $this->assertSame($terms_before, $GLOBALS['intersoccer_test_product_terms'] ?? null);
+        $this->assertSame($options_before, $GLOBALS['intersoccer_test_options'] ?? null);
+        $this->assertSame($transients_before, $GLOBALS['intersoccer_test_transients'] ?? null);
+    }
+
+    public function testProductEditNoticeIsQuietWithoutVariations(): void
+    {
+        $this->seedCourseMeta('monday', '2026-01-06', '2026-01-26', ['2026-01-07']);
+        $this->openVariableProduct(self::PARENT_ID, []);
+
+        ob_start();
+        intersoccer_admin_notice_stored_course_schedule_warnings();
+        $html = ob_get_clean();
+
+        $this->assertSame('', $html);
+    }
+
+    public function testProductEditNoticeIsQuietForANonVariableProduct(): void
+    {
+        $this->seedCourseMeta('monday', '2026-01-06', '2026-01-26', ['2026-01-07']);
+        $this->openVariableProduct(self::PARENT_ID, [self::COURSE_ID]);
+        $GLOBALS['intersoccer_test_products'][self::PARENT_ID] = new CourseScheduleWarningProduct(
+            self::PARENT_ID,
+            [],
+            0,
+            'simple',
+            [self::COURSE_ID]
+        );
+
+        ob_start();
+        intersoccer_admin_notice_stored_course_schedule_warnings();
+        $html = ob_get_clean();
+
+        $this->assertSame('', $html);
+    }
+
+    public function testProductEditNoticeReadsTheProductIdFromGetTheId(): void
+    {
+        $this->seedCourseMeta('monday', '2026-01-06', '2026-01-26', []);
+        $this->openVariableProduct(self::PARENT_ID, [self::COURSE_ID]);
+        unset($GLOBALS['post']);
+        $GLOBALS['intersoccer_test_the_id'] = self::PARENT_ID;
+
+        ob_start();
+        intersoccer_admin_notice_stored_course_schedule_warnings();
+        $html = ob_get_clean();
+
+        $this->assertStringContainsString('id="intersoccer-stored-course-schedule-warning"', $html);
+        $this->assertStringContainsString('06/01/2026', $html);
     }
 
     public function testParentCourseAttributeObjectIsRecognized(): void
@@ -276,6 +409,28 @@ class CourseScheduleWarningTest extends TestCase
         update_post_meta(self::COURSE_ID, '_course_start_date', $start);
         update_post_meta(self::COURSE_ID, '_end_date', $end);
         update_post_meta(self::COURSE_ID, '_course_holiday_dates', $holidays);
+    }
+
+    /**
+     * @param array<int,int> $children
+     */
+    private function openVariableProduct(int $product_id, array $children): void
+    {
+        $GLOBALS['intersoccer_test_current_screen'] = (object) [
+            'base' => 'post',
+            'post_type' => 'product',
+        ];
+        $GLOBALS['post'] = (object) [
+            'ID' => $product_id,
+            'post_type' => 'product',
+        ];
+        $GLOBALS['intersoccer_test_products'][$product_id] = new CourseScheduleWarningProduct(
+            $product_id,
+            [],
+            0,
+            'variable',
+            $children
+        );
     }
 
     private function rememberProduct(int $id, string $activity_slug, int $parent_id): void
@@ -339,12 +494,16 @@ class CourseScheduleWarningProduct
     private $id;
     private $attributes;
     private $parent_id;
+    private $type;
+    private $children;
 
-    public function __construct(int $id, array $attributes, int $parent_id)
+    public function __construct(int $id, array $attributes, int $parent_id, string $type = '', array $children = [])
     {
         $this->id = $id;
         $this->attributes = $attributes;
         $this->parent_id = $parent_id;
+        $this->type = $type;
+        $this->children = $children;
     }
 
     public function get_id()
@@ -360,5 +519,15 @@ class CourseScheduleWarningProduct
     public function get_parent_id()
     {
         return $this->parent_id;
+    }
+
+    public function is_type($type)
+    {
+        return $this->type !== '' && (string) $type === $this->type;
+    }
+
+    public function get_children()
+    {
+        return $this->children;
     }
 }

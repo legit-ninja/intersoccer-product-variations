@@ -528,11 +528,28 @@ if (!function_exists('did_action')) {
 }
 
 if (!function_exists('current_user_can')) {
-    function current_user_can($capability) {
+    function current_user_can($capability, ...$args) {
+        unset($args);
         if (isset($GLOBALS['intersoccer_test_user_caps']) && is_array($GLOBALS['intersoccer_test_user_caps'])) {
             return !empty($GLOBALS['intersoccer_test_user_caps'][$capability]);
         }
         return true;
+    }
+}
+
+if (!function_exists('get_current_screen')) {
+    function get_current_screen() {
+        return $GLOBALS['intersoccer_test_current_screen'] ?? null;
+    }
+}
+
+if (!function_exists('get_the_ID')) {
+    function get_the_ID() {
+        if (array_key_exists('intersoccer_test_the_id', $GLOBALS)) {
+            return (int) $GLOBALS['intersoccer_test_the_id'];
+        }
+        global $post;
+        return (is_object($post) && isset($post->ID)) ? (int) $post->ID : 0;
     }
 }
 
