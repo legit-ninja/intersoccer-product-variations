@@ -2224,8 +2224,8 @@ PHP
 				return true;
 			}
 		}
-		if (!function_exists('wp_set_object_terms')) {
-			function wp_set_object_terms($object_id, $terms, $taxonomy, $append = false) {
+		if (!isset($GLOBALS['intersoccer_test_wp_set_object_terms'])) {
+			$GLOBALS['intersoccer_test_wp_set_object_terms'] = static function ($object_id, $terms, $taxonomy, $append = false) {
 				unset($append);
 				$stored = [];
 				$ids = [];
@@ -2249,7 +2249,7 @@ PHP
 				$GLOBALS['intersoccer_test_product_terms'][(int) $object_id][$taxonomy] = $stored;
 				$GLOBALS['intersoccer_test_product_term_ids'][(int) $object_id][$taxonomy] = $ids;
 				return true;
-			}
+			};
 		}
 		if (!function_exists('wp_get_object_terms')) {
 			function wp_get_object_terms($object_id, $taxonomy, $args = []) {

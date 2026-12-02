@@ -233,6 +233,7 @@ class CourseScheduleWarningTest extends TestCase
     public function testAjaxSaveShowsWarningNoticeAndDoesNotUseAnError(): void
     {
         $this->seedCourseMeta('monday', '2026-01-06', '2026-01-26', ['2026-01-07']);
+        $GLOBALS['intersoccer_test_meta_write_log'] = [];
         $GLOBALS['intersoccer_test_doing_ajax'] = true;
         intersoccer_flag_course_schedule_warnings(self::COURSE_ID, 0);
 
@@ -245,6 +246,7 @@ class CourseScheduleWarningTest extends TestCase
         $this->assertStringContainsString('07/01/2026', $html);
         $this->assertStringNotContainsString('class="error', $html);
         $this->assertSame([], $GLOBALS['intersoccer_course_schedule_warnings']);
+        $this->assertSame([], $GLOBALS['intersoccer_test_meta_write_log']);
     }
 
     public function testSaveHookIsRegisteredAtPriority20WithTwoArgs(): void
