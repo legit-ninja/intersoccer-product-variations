@@ -705,6 +705,9 @@ if (!function_exists('get_post_meta')) {
 
 if (!function_exists('update_post_meta')) {
     function update_post_meta($post_id, $key, $value) {
+        if (isset($GLOBALS['intersoccer_test_meta_write_log']) && is_array($GLOBALS['intersoccer_test_meta_write_log'])) {
+            $GLOBALS['intersoccer_test_meta_write_log'][] = ['update_post_meta', (int) $post_id, (string) $key];
+        }
         if (class_exists('MockMetaData')) {
             MockMetaData::$data[$post_id][$key] = $value;
             return true;
@@ -940,6 +943,13 @@ if (!function_exists('get_term')) {
 if (!function_exists('get_term_by')) {
     function get_term_by($field, $value, $taxonomy = '', $output = OBJECT, $filter = 'raw') {
         if (!empty($GLOBALS['intersoccer_test_terms']) && is_array($GLOBALS['intersoccer_test_terms'])) {
+            if (($field === 'id' || $field === 'term_id') && isset($GLOBALS['intersoccer_test_terms'][(int) $value])) {
+                $term_id = (int) $value;
+                $row = $GLOBALS['intersoccer_test_terms'][$term_id];
+                if ($taxonomy === '' || !isset($row['taxonomy']) || $row['taxonomy'] === $taxonomy) {
+                    return get_term($term_id, $taxonomy);
+                }
+            }
             $current_lang = !empty($GLOBALS['intersoccer_test_wpml_filter_get_term_by_to_current_language'])
                 ? (string) ($GLOBALS['intersoccer_test_wpml_current_language'] ?? 'en')
                 : '';
