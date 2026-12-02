@@ -246,6 +246,10 @@ if (!function_exists('add_action')) {
             $GLOBALS['intersoccer_test_actions'][$hook][$priority] = [];
         }
         $GLOBALS['intersoccer_test_actions'][$hook][$priority][] = $callback;
+        if (!isset($GLOBALS['intersoccer_test_action_accepted_args'][$hook][$priority])) {
+            $GLOBALS['intersoccer_test_action_accepted_args'][$hook][$priority] = [];
+        }
+        $GLOBALS['intersoccer_test_action_accepted_args'][$hook][$priority][] = (int) $accepted_args;
         return true;
     }
 }

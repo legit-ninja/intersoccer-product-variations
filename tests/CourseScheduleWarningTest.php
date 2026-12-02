@@ -247,6 +247,21 @@ class CourseScheduleWarningTest extends TestCase
         $this->assertSame([], $GLOBALS['intersoccer_course_schedule_warnings']);
     }
 
+    public function testSaveHookIsRegisteredAtPriority20WithTwoArgs(): void
+    {
+        $hook = 'woocommerce_save_product_variation';
+        $callbacks = $GLOBALS['intersoccer_test_actions'][$hook][20] ?? [];
+        $accepted = $GLOBALS['intersoccer_test_action_accepted_args'][$hook][20] ?? [];
+        $found = false;
+        foreach ($callbacks as $index => $callback) {
+            if ($callback === 'intersoccer_flag_course_schedule_warnings') {
+                $this->assertSame(2, $accepted[$index] ?? null);
+                $found = true;
+            }
+        }
+        $this->assertTrue($found);
+    }
+
     public function testProductEditNoticeShowsStoredMismatchEscaped(): void
     {
         $this->seedCourseMeta('monday', '2026-01-06', '2026-01-26', ['2026-01-07']);
