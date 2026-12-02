@@ -1473,3 +1473,9 @@ msgstr "Ces dates de congé ne tombent pas un %1$s ou sont en dehors de %2$s à 
 
 msgid "These holiday dates do not fall on a %1$s: %2$s"
 msgstr "Ces dates de congé ne tombent pas un %1$s : %2$s"
+
+#, php-format
+msgid "and %d more variation with a schedule warning."
+msgid_plural "and %d more variations with schedule warnings."
+msgstr[0] "et %d variation supplémentaire avec un avertissement d'horaire."
+msgstr[1] "et %d variations supplémentaires avec des avertissements d'horaire."
