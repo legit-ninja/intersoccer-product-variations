@@ -5,6 +5,15 @@
 
 use PHPUnit\Framework\TestCase;
 
+if (!function_exists('determine_locale')) {
+    function determine_locale() {
+        global $intersoccer_pv_test_determine_locale;
+        return is_string($intersoccer_pv_test_determine_locale) && $intersoccer_pv_test_determine_locale !== ''
+            ? $intersoccer_pv_test_determine_locale
+            : 'en_US';
+    }
+}
+
 class CourseScheduleWarningTest extends TestCase
 {
     private const COURSE_ID = 88010;
@@ -156,6 +165,42 @@ class CourseScheduleWarningTest extends TestCase
         $dienstag = $this->warnings('Dienstag', '2026-01-05', '2026-01-27', []);
         $this->assertCount(1, $dienstag);
         $this->assertStringContainsString('Tuesday', $dienstag[0]);
+    }
+
+    public function testFrenchLocaleLowercasesTheWeekdayInTheSentence(): void
+    {
+        global $intersoccer_pv_test_determine_locale;
+        $previous_locale = $intersoccer_pv_test_determine_locale ?? null;
+        $previous_filter = MockFilters::$filters['gettext_intersoccer-product-variations'] ?? null;
+        $intersoccer_pv_test_determine_locale = 'fr_FR';
+        $GLOBALS['intersoccer_test_warning_gettext'] = ['Monday' => 'Lundi'];
+        MockFilters::$filters['gettext_intersoccer-product-variations'] = static function ($translation, $text, $domain) {
+            unset($domain);
+            $map = $GLOBALS['intersoccer_test_warning_gettext'] ?? [];
+            return is_array($map) && isset($map[$text]) ? $map[$text] : $translation;
+        };
+        try {
+            $warnings = $this->warnings('lundi', '2026-01-06', '2026-01-26', ['2026-01-07']);
+            $this->assertCount(1, $warnings);
+            $this->assertStringContainsString('does not fall on a lundi', $warnings[0]);
+            $this->assertStringNotContainsString('Lundi', $warnings[0]);
+            $this->assertStringNotContainsString('Monday', $warnings[0]);
+
+            $intersoccer_pv_test_determine_locale = 'de_DE';
+            $GLOBALS['intersoccer_test_warning_gettext'] = ['Monday' => 'Montag'];
+            $german = $this->warnings('montag', '2026-01-06', '2026-01-26', []);
+            $this->assertCount(1, $german);
+            $this->assertStringContainsString('Montag', $german[0]);
+            $this->assertStringNotContainsString('montag', $german[0]);
+        } finally {
+            $intersoccer_pv_test_determine_locale = $previous_locale;
+            unset($GLOBALS['intersoccer_test_warning_gettext']);
+            if ($previous_filter === null) {
+                unset(MockFilters::$filters['gettext_intersoccer-product-variations']);
+            } else {
+                MockFilters::$filters['gettext_intersoccer-product-variations'] = $previous_filter;
+            }
+        }
     }
 
     public function testWarningPathDoesNotWriteOrBlockSaving(): void

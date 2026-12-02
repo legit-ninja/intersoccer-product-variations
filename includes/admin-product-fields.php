@@ -603,7 +603,18 @@ function intersoccer_course_schedule_weekday_label($day_number) {
     if ($english === '') {
         return '';
     }
-    return __($english, 'intersoccer-product-variations');
+    $label = __($english, 'intersoccer-product-variations');
+    $locale = '';
+    if (function_exists('determine_locale')) {
+        $locale = (string) determine_locale();
+    } elseif (function_exists('get_locale')) {
+        $locale = (string) get_locale();
+    }
+    $locale = strtolower(str_replace('-', '_', $locale));
+    if ($label !== '' && strncmp($locale, 'fr', 2) === 0) {
+        $label = function_exists('mb_strtolower') ? mb_strtolower($label, 'UTF-8') : strtolower($label);
+    }
+    return $label;
 }
 
 /**
