@@ -132,6 +132,32 @@ class CourseScheduleWarningTest extends TestCase
         $this->assertStringContainsString('08/01/2026', $tuesday[0]);
     }
 
+    public function testDialectAndMixedCaseCourseDaySlugs(): void
+    {
+        $this->assertSame([], $this->warnings('mittwou', '2026-01-07', '2026-01-28', []));
+        $this->assertSame([], $this->warnings('mantig', '2026-01-05', '2026-01-26', []));
+        $this->assertSame([], $this->warnings('fritig', '2026-01-09', '2026-01-30', []));
+        $this->assertSame([], $this->warnings('Monday', '2026-01-05', '2026-01-26', []));
+        $this->assertSame([], $this->warnings('LUNDI', '2026-01-05', '2026-01-26', []));
+        $this->assertSame([], $this->warnings('Dienstag', '2026-01-06', '2026-01-27', []));
+
+        $wednesday = $this->warnings('MITTWOU', '2026-01-05', '2026-01-28', []);
+        $this->assertCount(1, $wednesday);
+        $this->assertStringContainsString('Wednesday', $wednesday[0]);
+
+        $monday = $this->warnings('Monday', '2026-01-06', '2026-01-26', []);
+        $this->assertCount(1, $monday);
+        $this->assertStringContainsString('Monday', $monday[0]);
+
+        $lundi = $this->warnings('LUNDI', '2026-01-06', '2026-01-26', []);
+        $this->assertCount(1, $lundi);
+        $this->assertStringContainsString('Monday', $lundi[0]);
+
+        $dienstag = $this->warnings('Dienstag', '2026-01-05', '2026-01-27', []);
+        $this->assertCount(1, $dienstag);
+        $this->assertStringContainsString('Tuesday', $dienstag[0]);
+    }
+
     public function testWarningPathDoesNotWriteOrBlockSaving(): void
     {
         $this->seedCourseMeta('monday', '2026-01-06', '2026-01-26', ['2026-01-07', '2025-12-29']);
