@@ -774,6 +774,12 @@ if (!function_exists('intersoccer_test_record_write')) {
 if (!function_exists('update_post_meta')) {
     function update_post_meta($post_id, $key, $value) {
         intersoccer_test_record_write('update_post_meta', (int) $post_id, (string) $key);
+        if (!empty($GLOBALS['intersoccer_test_record_update_post_meta'])) {
+            if (!isset($GLOBALS['intersoccer_test_update_post_meta_calls']) || !is_array($GLOBALS['intersoccer_test_update_post_meta_calls'])) {
+                $GLOBALS['intersoccer_test_update_post_meta_calls'] = [];
+            }
+            $GLOBALS['intersoccer_test_update_post_meta_calls'][] = [$post_id, $key, $value];
+        }
         if (class_exists('MockMetaData')) {
             MockMetaData::$data[$post_id][$key] = $value;
             return true;
