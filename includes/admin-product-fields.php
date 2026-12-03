@@ -111,12 +111,16 @@ function intersoccer_add_course_variation_fields($loop, $variation_data, $variat
     woocommerce_wp_checkbox([
         'id' => '_course_lock_full_price[' . $loop . ']',
         'label' => __('Charge the full course price (do not reduce the price for a late start)', 'intersoccer-product-variations'),
-        'description' => __('When ticked, customers pay the full course price even after the course has started. Session Rate is ignored. Saved on the French and German copies too.', 'intersoccer-product-variations'),
+        'description' => __('When ticked, customers pay the full course price even after the course has started. Session Rate is ignored, and the same-season discount is not applied to this course. Saved on the French and German copies too.', 'intersoccer-product-variations'),
         'desc_tip' => true,
         'value' => (function_exists('intersoccer_course_price_is_locked') ? intersoccer_course_price_is_locked($variation_id) : get_post_meta($variation_id, '_course_lock_full_price', true) === 'yes') ? 'yes' : 'no',
         'cbvalue' => 'yes',
         'wrapper_class' => 'form-row form-row-full',
     ]);
+
+    echo '<p class="form-row form-row-full intersoccer-lock-full-price-warning" style="margin: 0 0 12px; padding: 8px 10px; border-left: 4px solid #dba617; background: #fcf9e8;">';
+    echo esc_html__('Warning: when this is ticked, the course ignores late-start price reductions and does not get the same-season discount. A course with 0 sessions left is still charged in full.', 'intersoccer-product-variations');
+    echo '</p>';
 
     // Holiday dates repeater
     $holiday_dates = get_post_meta($variation_id, '_course_holiday_dates', true) ?: [];

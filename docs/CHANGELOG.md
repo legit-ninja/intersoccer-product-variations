@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Course variations have a "Charge the full course price (do not reduce the price for a late start)" checkbox. When ticked, the course sells at its full course price after it has started, on the product page, in the price AJAX calls, in the cart, and at checkout. It is off by default, so existing courses price as before. The setting is copied to the French and German variations. The first time the box is ticked, the parent product's variation price cache is cleared, including on the French and German copies.
+- A course with that box ticked does not receive the same-season course discount. It still counts as a first course, so an unlocked second course in the same season can still be reduced. Other discounts, including the course sibling (second-child) rate, are unchanged. The product editor shows a warning next to the checkbox that a locked course ignores late-start reductions, gets no same-season discount, and is still charged in full if 0 sessions remain. The cart discount note uses the same cheap-to-expensive order as the totals callback and is only attached to the line that actually received the discount.
 
 ## [2.12.3] - 2026-12-03
 

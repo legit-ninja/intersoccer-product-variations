@@ -441,4 +441,25 @@ class CourseFlatPriceLockTest extends TestCase
         $this->assertNotFalse($apply);
         $this->assertGreaterThan($apply, $refresh, 'The lock refresh must run inside the combo totals callback');
     }
+
+    public function testLockedCourseWithZeroSessionsLeftStillChargesInFull(): void
+    {
+        $this->seedStartedCourse(self::EN_ID, 'yes');
+        update_post_meta(self::EN_ID, '_course_start_date', date('Y-m-d', strtotime('-20 weeks')));
+        $remaining = InterSoccer_Course::calculate_remaining_sessions(self::EN_ID, 12);
+        $this->assertSame(0, $remaining);
+        $this->assertEquals(325.00, InterSoccer_Course::calculate_price(self::PRODUCT_ID, self::EN_ID));
+    }
+
+    public function testAdminCheckboxHasVisibleSameSeasonAndZeroSessionWarning(): void
+    {
+        $source = file_get_contents(dirname(__DIR__) . '/includes/admin-product-fields.php');
+        $checkbox = strpos($source, "Charge the full course price (do not reduce the price for a late start)");
+        $warning = strpos($source, 'Warning: when this is ticked, the course ignores late-start price reductions and does not get the same-season discount. A course with 0 sessions left is still charged in full.');
+        $this->assertNotFalse($checkbox);
+        $this->assertNotFalse($warning);
+        $this->assertGreaterThan($checkbox, $warning, 'The warning must appear next to the lock checkbox');
+        $this->assertStringContainsString('intersoccer-lock-full-price-warning', $source);
+        $this->assertStringContainsString('the same-season discount is not applied to this course', $source);
+    }
 }

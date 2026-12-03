@@ -458,6 +458,10 @@ function intersoccer_apply_same_season_course_discounts_with_messages($courses_b
                 // Apply discount to 2nd course (and any additional courses) - after proration
                 for ($i = 1; $i < count($courses); $i++) {
                     $course = $courses[$i];
+                    if (function_exists('intersoccer_course_cart_line_is_full_price_locked')
+                        && intersoccer_course_cart_line_is_full_price_locked($course)) {
+                        continue;
+                    }
                     $discount_amount = $course['price'] * $combo_rate;
 
                     // Safe fallback message using WPML-compatible translation
