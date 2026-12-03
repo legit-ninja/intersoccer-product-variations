@@ -30,6 +30,36 @@ if (!function_exists('intersoccer_get_discount_message')) {
     }
 }
 
+if (!class_exists('WC_Cart', false)) {
+    class WC_Cart {
+    }
+}
+
+class CourseLockSameSeasonTestCart extends WC_Cart
+{
+    public $cart_contents;
+
+    public function __construct($lines)
+    {
+        $this->cart_contents = $lines;
+    }
+
+    public function get_cart()
+    {
+        return $this->cart_contents;
+    }
+
+    public function get_applied_coupons()
+    {
+        return [];
+    }
+
+    public function is_empty()
+    {
+        return empty($this->cart_contents);
+    }
+}
+
 class CourseLockSameSeasonDiscountTest extends TestCase
 {
     private const PARENT_ID = 73001;
@@ -37,6 +67,9 @@ class CourseLockSameSeasonDiscountTest extends TestCase
     private const MID_ID = 73003;
     private const EXPENSIVE_ID = 73004;
     private const SIBLING_ID = 73005;
+    private const FR_EXPENSIVE_ID = 73006;
+    public const FR_EXPENSIVE_ID_PUBLIC = 73006;
+    public const EN_EXPENSIVE_ID_PUBLIC = 73004;
     private const CHEAP_PRICE = 200.0;
     private const MID_PRICE = 250.0;
     private const EXPENSIVE_PRICE = 325.0;
@@ -96,12 +129,14 @@ class CourseLockSameSeasonDiscountTest extends TestCase
             self::MID_ID => self::MID_PRICE,
             self::EXPENSIVE_ID => self::EXPENSIVE_PRICE,
             self::SIBLING_ID => self::EXPENSIVE_PRICE,
+            self::FR_EXPENSIVE_ID => self::EXPENSIVE_PRICE,
         ];
         $days = [
             self::CHEAP_ID => 'monday',
             self::MID_ID => 'wednesday',
             self::EXPENSIVE_ID => 'tuesday',
             self::SIBLING_ID => 'friday',
+            self::FR_EXPENSIVE_ID => 'tuesday',
         ];
         $price = $prices[$id] ?? 0.0;
         $day = $days[$id] ?? '';
@@ -188,20 +223,29 @@ class CourseLockSameSeasonDiscountTest extends TestCase
 
     private function makeCart(array $lines): object
     {
-        return new class($lines) {
-            public $cart_contents;
-            public function __construct($lines)
-            {
-                $this->cart_contents = $lines;
+        return new CourseLockSameSeasonTestCart($lines);
+    }
+
+    private function applyTotalsThenNote(object $cart): void
+    {
+        intersoccer_apply_combo_discounts_to_items($cart);
+        intersoccer_attach_same_season_discount_note($cart);
+    }
+
+    private function installWpmlFallbackToOriginal(): void
+    {
+        if (!defined('ICL_SITEPRESS_VERSION')) {
+            define('ICL_SITEPRESS_VERSION', 'test');
+        }
+        MockFilters::$filters['wpml_default_language'] = static function () {
+            return 'en';
+        };
+        MockFilters::$filters['wpml_object_id'] = static function ($id, $type = null, $return_original = null, $lang = null) {
+            unset($type, $return_original);
+            if ($lang === 'en' && (int) $id === CourseLockSameSeasonDiscountTest::FR_EXPENSIVE_ID_PUBLIC) {
+                return CourseLockSameSeasonDiscountTest::EN_EXPENSIVE_ID_PUBLIC;
             }
-            public function get_cart()
-            {
-                return $this->cart_contents;
-            }
-            public function get_applied_coupons()
-            {
-                return [];
-            }
+            return $id;
         };
     }
 
@@ -359,5 +403,172 @@ class CourseLockSameSeasonDiscountTest extends TestCase
         $this->assertNotFalse($lock_guard);
         $this->assertNotFalse($apply);
         $this->assertLessThan($apply, $lock_guard, 'The lock guard must run before a retroactive same-season discount is applied');
+    }
+
+    public function testNoteIsNotAddedWhenLockedExpensiveLineIsFirstAndNoDiscountApplies(): void
+    {
+        $this->lock(self::EXPENSIVE_ID, 'yes');
+        $cart = $this->makeCart([
+            'line-expensive' => $this->courseLine(self::EXPENSIVE_ID, self::EXPENSIVE_PRICE, 'uuid-same'),
+            'line-cheap' => $this->courseLine(self::CHEAP_ID, self::CHEAP_PRICE, 'uuid-same'),
+        ]);
+        $this->applyTotalsThenNote($cart);
+
+        $this->assertEqualsWithDelta(self::EXPENSIVE_PRICE, $cart->cart_contents['line-expensive']['data']->get_price(), 0.001);
+        $this->assertEqualsWithDelta(self::CHEAP_PRICE, $cart->cart_contents['line-cheap']['data']->get_price(), 0.001);
+        $this->assertSame('', $cart->cart_contents['line-expensive']['discount_note'] ?? '');
+        $this->assertSame('', $cart->cart_contents['line-cheap']['discount_note'] ?? '');
+        $this->assertEqualsWithDelta(0, (float) ($cart->cart_contents['line-cheap']['discount_amount'] ?? 0), 0.001);
+        $this->assertEqualsWithDelta(0, (float) ($cart->cart_contents['line-expensive']['discount_amount'] ?? 0), 0.001);
+    }
+
+    public function testNoteFollowsTheDiscountedLineWhenCartOrderDiffersFromPriceOrder(): void
+    {
+        $cart = $this->makeCart([
+            'line-expensive' => $this->courseLine(self::EXPENSIVE_ID, self::EXPENSIVE_PRICE, 'uuid-same'),
+            'line-cheap' => $this->courseLine(self::CHEAP_ID, self::CHEAP_PRICE, 'uuid-same'),
+        ]);
+        $this->applyTotalsThenNote($cart);
+
+        $this->assertEqualsWithDelta(self::CHEAP_PRICE, $cart->cart_contents['line-cheap']['data']->get_price(), 0.001);
+        $this->assertSame('', $cart->cart_contents['line-cheap']['discount_note'] ?? '');
+        $this->assertEqualsWithDelta(
+            self::EXPENSIVE_PRICE * (1 - self::SAME_SEASON_RATE),
+            $cart->cart_contents['line-expensive']['data']->get_price(),
+            0.001
+        );
+        $this->assertSame(self::SAME_SEASON_NOTE, $cart->cart_contents['line-expensive']['discount_note']);
+        $this->assertEqualsWithDelta(
+            self::EXPENSIVE_PRICE * self::SAME_SEASON_RATE,
+            (float) $cart->cart_contents['line-expensive']['discount_amount'],
+            0.001
+        );
+    }
+
+    public function testTranslatedVariationWithoutOwnFlagFollowsOriginalLockForSameSeason(): void
+    {
+        $this->installWpmlFallbackToOriginal();
+        $this->lock(self::EXPENSIVE_ID, 'yes');
+        $this->assertTrue(intersoccer_course_price_is_locked(self::FR_EXPENSIVE_ID));
+        $this->assertFalse(get_post_meta(self::FR_EXPENSIVE_ID, '_course_lock_full_price', true) === 'yes');
+
+        $cart = $this->makeCart([
+            'line-fr' => $this->courseLine(self::FR_EXPENSIVE_ID, self::EXPENSIVE_PRICE, 'uuid-same'),
+            'line-cheap' => $this->courseLine(self::CHEAP_ID, self::CHEAP_PRICE, 'uuid-same'),
+        ]);
+        $this->applyTotalsThenNote($cart);
+
+        $this->assertEqualsWithDelta(self::EXPENSIVE_PRICE, $cart->cart_contents['line-fr']['data']->get_price(), 0.001);
+        $this->assertEqualsWithDelta(self::CHEAP_PRICE, $cart->cart_contents['line-cheap']['data']->get_price(), 0.001);
+        $this->assertSame('', $cart->cart_contents['line-fr']['discount_note'] ?? '');
+        $this->assertSame('', $cart->cart_contents['line-cheap']['discount_note'] ?? '');
+    }
+
+    public function testRetroactiveSameSeasonIsNotAppliedToALockedCartLine(): void
+    {
+        $this->lock(self::EXPENSIVE_ID, 'yes');
+        $this->seedPreviousCourseOrder(73101, self::CHEAP_ID, 'monday');
+        $cart = $this->makeCart([
+            'line-locked' => $this->courseLine(self::EXPENSIVE_ID, self::EXPENSIVE_PRICE, 'uuid-retro', 'Student'),
+        ]);
+        intersoccer_apply_combo_discounts_to_items($cart);
+
+        $this->assertEqualsWithDelta(self::EXPENSIVE_PRICE, $cart->cart_contents['line-locked']['data']->get_price(), 0.001);
+        $this->assertSame('', $cart->cart_contents['line-locked']['discount_note'] ?? '');
+        $this->assertEqualsWithDelta(0, (float) ($cart->cart_contents['line-locked']['discount_amount'] ?? 0), 0.001);
+    }
+
+    public function testRetroactiveSameSeasonStillAppliesToAnUnlockedCartLine(): void
+    {
+        $this->seedPreviousCourseOrder(73102, self::CHEAP_ID, 'monday');
+        $cart = $this->makeCart([
+            'line-unlocked' => $this->courseLine(self::EXPENSIVE_ID, self::EXPENSIVE_PRICE, 'uuid-retro', 'Student'),
+        ]);
+        intersoccer_apply_combo_discounts_to_items($cart);
+
+        $this->assertEqualsWithDelta(
+            self::EXPENSIVE_PRICE * (1 - self::SAME_SEASON_RATE),
+            $cart->cart_contents['line-unlocked']['data']->get_price(),
+            0.001
+        );
+        $this->assertSame(self::SAME_SEASON_NOTE, $cart->cart_contents['line-unlocked']['discount_note']);
+        $this->assertEqualsWithDelta(
+            self::EXPENSIVE_PRICE * self::SAME_SEASON_RATE,
+            (float) $cart->cart_contents['line-unlocked']['discount_amount'],
+            0.001
+        );
+    }
+
+    private function seedPreviousCourseOrder(int $customer_id, int $prior_variation_id, string $prior_day): void
+    {
+        $GLOBALS['intersoccer_test_user_id'] = $customer_id;
+        $item = new class(self::PARENT_ID, $prior_variation_id, $prior_day) {
+            private $parent;
+            private $variation;
+            public function __construct($parent, $variation, $day)
+            {
+                unset($day);
+                $this->parent = $parent;
+                $this->variation = $variation;
+            }
+            public function get_product_id()
+            {
+                return $this->parent;
+            }
+            public function get_variation_id()
+            {
+                return $this->variation;
+            }
+            public function get_meta($key, $single = true)
+            {
+                unset($single);
+                $map = [
+                    'assigned_player_id' => 'uuid-retro',
+                    'assigned_attendee' => 'Student',
+                ];
+                return $map[$key] ?? '';
+            }
+            public function get_total()
+            {
+                return 200.0;
+            }
+            public function get_quantity()
+            {
+                return 1;
+            }
+        };
+        $order_id = 920000000 + $customer_id;
+        $order = new class($item, $order_id) {
+            private $item;
+            private $id;
+            public function __construct($item, $id)
+            {
+                $this->item = $item;
+                $this->id = $id;
+            }
+            public function get_id()
+            {
+                return $this->id;
+            }
+            public function get_items()
+            {
+                return [1 => $this->item];
+            }
+            public function get_date_created()
+            {
+                return new class {
+                    public function format($f)
+                    {
+                        unset($f);
+                        return date('Y-m-d H:i:s', strtotime('-1 month'));
+                    }
+                };
+            }
+        };
+        $GLOBALS['intersoccer_test_orders'] = [$order_id => $order];
+        $GLOBALS['intersoccer_test_wc_get_orders'] = static function ($args = []) {
+            unset($args);
+            return array_keys($GLOBALS['intersoccer_test_orders'] ?? []);
+        };
     }
 }

@@ -2418,9 +2418,17 @@ function intersoccer_attach_same_season_discount_note($cart) {
             ];
         }
         
+        $price = 0.0;
+        if (isset($cart_item['base_price']) && $cart_item['base_price'] !== '' && $cart_item['base_price'] !== null) {
+            $price = (float) $cart_item['base_price'];
+        } elseif (isset($cart_item['data']) && is_object($cart_item['data']) && method_exists($cart_item['data'], 'get_price')) {
+            $price = (float) $cart_item['data']->get_price();
+        }
+
         $season_attendee_groups[$group_key]['items'][] = [
             'cart_key' => $cart_key,
             'variation_id' => $variation_id,
+            'price' => $price,
         ];
     }
 
@@ -2444,12 +2452,18 @@ function intersoccer_attach_same_season_discount_note($cart) {
             continue;
         }
 
-        // Apply note to the same line that receives the discount. Locked
-        // full-price courses are skipped, matching the totals callback.
+        // Use the same price order as the totals callback (base_price, else
+        // the current price, cheap first). Then only annotate the line that
+        // actually received the same-season discount.
+        usort($items, function($a, $b) { return $a['price'] <=> $b['price']; });
         $target = function_exists('intersoccer_same_season_discount_recipient')
             ? intersoccer_same_season_discount_recipient($items)
             : $items[1];
-        if (!$target) {
+        if (!$target || empty($target['cart_key']) || !isset($cart->cart_contents[$target['cart_key']])) {
+            continue;
+        }
+        $target_row = $cart->cart_contents[$target['cart_key']];
+        if ((float) ($target_row['discount_amount'] ?? 0) <= 0) {
             continue;
         }
         $discount_label = sprintf(__('%d%% Same Season Course Discount', 'intersoccer-product-variations'), $same_season_rate * 100);
@@ -2459,11 +2473,9 @@ function intersoccer_attach_same_season_discount_note($cart) {
             $discount_label
         );
 
-        if (!empty($target['cart_key']) && isset($cart->cart_contents[$target['cart_key']])) {
-            $cart->cart_contents[$target['cart_key']]['discount_note'] = $message;
-            if (defined('WP_DEBUG') && WP_DEBUG) {
-                intersoccer_debug('InterSoccer: Attached same-season discount note to cart item ' . $target['variation_id'] . ' for attendee ' . $group['attendee']);
-            }
+        $cart->cart_contents[$target['cart_key']]['discount_note'] = $message;
+        if (defined('WP_DEBUG') && WP_DEBUG) {
+            intersoccer_debug('InterSoccer: Attached same-season discount note to cart item ' . $target['variation_id'] . ' for attendee ' . $group['attendee']);
         }
     }
 }
