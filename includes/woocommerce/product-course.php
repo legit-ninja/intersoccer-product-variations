@@ -133,6 +133,52 @@ function intersoccer_locked_course_cart_item_price($cart_item) {
 }
 
 /**
+ * Whether a cart or pricing-context line is a course set to charge the full course price.
+ *
+ * Locked lines still count as a first course for same-season grouping, but they
+ * must not receive the same-season discount themselves.
+ *
+ * @param array $item Cart item, cart-context item, or legacy wrapper with an "item" key.
+ * @return bool
+ */
+function intersoccer_course_cart_line_is_full_price_locked($item) {
+    if (!is_array($item) || !function_exists('intersoccer_course_price_is_locked')) {
+        return false;
+    }
+    if (isset($item['item']) && is_array($item['item'])) {
+        $item = $item['item'];
+    }
+    $variation_id = isset($item['variation_id']) ? (int) $item['variation_id'] : 0;
+    if ($variation_id <= 0 && isset($item['product_id'])) {
+        $variation_id = (int) $item['product_id'];
+    }
+    return intersoccer_course_price_is_locked($variation_id);
+}
+
+/**
+ * Choose the line that should receive the same-season course discount.
+ *
+ * $items must already be in the caller's first-course order (price ascending
+ * for live cart totals). Index 0 is never discounted. Locked full-price
+ * courses are skipped, so the discount can move to a later unlocked course.
+ *
+ * @param array $items Context items for one child and season.
+ * @return array|null The item to discount, or null when none is eligible.
+ */
+function intersoccer_same_season_discount_recipient($items) {
+    if (!is_array($items) || count($items) < 2) {
+        return null;
+    }
+    for ($i = 1; $i < count($items); $i++) {
+        if (intersoccer_course_cart_line_is_full_price_locked($items[$i])) {
+            continue;
+        }
+        return $items[$i];
+    }
+    return null;
+}
+
+/**
  * Clear WooCommerce variation price transients for a course variation and its parent.
  *
  * Variation price transients live on the parent product. A first-time write of the

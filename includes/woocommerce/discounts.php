@@ -2135,9 +2135,15 @@ function intersoccer_apply_combo_discounts_to_items($cart) {
                     if (count($items) >= 2) {
                         // Sort items by base price ASC (cheap first full, expensive discount)
                         usort($items, function($a, $b) { return $a['price'] <=> $b['price']; });
-                        // Only discount the second (index 1, which is higher price)
+                        // Locked full-price courses never receive this discount, but they still count
+                        // as a first course so an unlocked later course can still be reduced.
+                        $item = function_exists('intersoccer_same_season_discount_recipient')
+                            ? intersoccer_same_season_discount_recipient($items)
+                            : $items[1];
+                        if (!$item) {
+                            continue;
+                        }
                         $percent = $same_season_rate;  // Use rate from active rule
-                        $item = $items[1];  // Second item
                         $cart_key = $item['cart_key'];
                         if (!isset($cart->cart_contents[$cart_key]['base_price'])) {
                             continue;
@@ -2153,6 +2159,10 @@ function intersoccer_apply_combo_discounts_to_items($cart) {
                     // Case 2: Only 1 course in cart, but check previous orders for retroactive discount
                     elseif (count($items) === 1 && $enable_retroactive) {
                         $item = $items[0];
+                        if (function_exists('intersoccer_course_cart_line_is_full_price_locked')
+                            && intersoccer_course_cart_line_is_full_price_locked($item)) {
+                            continue;
+                        }
                         $parent_product_id = $item['parent_product_id'] ?? null;
                         
                         if (!$parent_product_id) {
@@ -2434,8 +2444,14 @@ function intersoccer_attach_same_season_discount_note($cart) {
             continue;
         }
 
-        // Apply note to second item (index 1)
-        $target = $items[1];
+        // Apply note to the same line that receives the discount. Locked
+        // full-price courses are skipped, matching the totals callback.
+        $target = function_exists('intersoccer_same_season_discount_recipient')
+            ? intersoccer_same_season_discount_recipient($items)
+            : $items[1];
+        if (!$target) {
+            continue;
+        }
         $discount_label = sprintf(__('%d%% Same Season Course Discount', 'intersoccer-product-variations'), $same_season_rate * 100);
         $message = intersoccer_get_discount_message(
             'course_same_season',
@@ -2630,6 +2646,10 @@ function intersoccer_apply_same_season_course_discounts($courses_by_season_child
             // Apply 50% discount to 2nd course (and any additional courses)
             for ($i = 1; $i < count($courses); $i++) {
                 $course = $courses[$i];
+                if (function_exists('intersoccer_course_cart_line_is_full_price_locked')
+                    && intersoccer_course_cart_line_is_full_price_locked($course)) {
+                    continue;
+                }
                 $discount_amount = $course['price'] * $combo_rate;
                 
                 // Enhanced discount label
