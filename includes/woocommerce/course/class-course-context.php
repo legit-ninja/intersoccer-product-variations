@@ -84,7 +84,7 @@ if (!class_exists('InterSoccer_Course_Context')) {
         }
 
         /**
-         * True when the variation is set to charge the regular price only.
+         * True when the variation is set to charge the full course price (no late-start reduction).
          *
          * @return bool
          */

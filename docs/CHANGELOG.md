@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- Course variations have a "Charge the regular price only (do not reduce the price for a late start)" checkbox. When ticked, the course sells at its Regular Price after it has started, on the product page, in the price AJAX calls, in the cart, and at checkout. It is off by default, so existing courses price as before. The setting is copied to the French and German variations.
+- Course variations have a "Charge the full course price (do not reduce the price for a late start)" checkbox. When ticked, the course sells at its full course price after it has started, on the product page, in the price AJAX calls, in the cart, and at checkout. It is off by default, so existing courses price as before. The setting is copied to the French and German variations. The first time the box is ticked, the parent product's variation price cache is cleared, including on the French and German copies.
 
 ## [2.12.3] - 2026-12-03
 

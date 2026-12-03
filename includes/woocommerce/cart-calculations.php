@@ -1302,7 +1302,7 @@ function intersoccer_add_price_update_script() {
             function checkAndUpdateCoursePrice(variation) {
                 // Flat-price course: the server price is final, never scale it by remaining sessions.
                 if (variation && variation.intersoccer_lock_full_price) {
-                    console.log('InterSoccer: Course price is locked to the regular price, skipping late-start scaling');
+                    console.log('InterSoccer: Course price is locked to the full course price, skipping late-start scaling');
                     return;
                 }
                 console.log('InterSoccer: Checking if course price needs updating for variation:', variation);

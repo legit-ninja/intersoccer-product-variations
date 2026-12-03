@@ -92,7 +92,7 @@ function intersoccer_get_course_meta($variation_id, $meta_key, $default = null) 
 }
 
 /**
- * Whether a course variation is set to charge the regular price only.
+ * Whether a course variation is set to charge the full course price.
  *
  * The flag is stored as 'yes' or 'no' in `_course_lock_full_price`. A missing or empty
  * value means off, so existing courses keep late-start pricing. A translated copy with
@@ -111,14 +111,14 @@ function intersoccer_course_price_is_locked($variation_id) {
 }
 
 /**
- * Regular price for a cart line whose course is set to charge the regular price only.
+ * Full course price for a cart line whose course is set not to reduce the price for a late start.
  *
  * Carts built before the flag was switched on still hold a reduced base_price. Totals use
- * this value to put such a line back to the regular price. Other lines return false and are
+ * this value to put such a line back to the full course price. Other lines return false and are
  * left exactly as they are.
  *
  * @param array $cart_item WooCommerce cart item.
- * @return float|false Regular price, or false when the line is not a locked course.
+ * @return float|false Full course price, or false when the line is not a locked course.
  */
 function intersoccer_locked_course_cart_item_price($cart_item) {
     $variation_id = isset($cart_item['variation_id']) ? (int) $cart_item['variation_id'] : 0;
@@ -130,6 +130,60 @@ function intersoccer_locked_course_cart_item_price($cart_item) {
         return false;
     }
     return (float) InterSoccer_Course::calculate_price($product_id, $variation_id);
+}
+
+/**
+ * Clear WooCommerce variation price transients for a course variation and its parent.
+ *
+ * Variation price transients live on the parent product. A first-time write of the
+ * lock flag fires added_post_meta rather than updated_post_meta, so callers must
+ * clear the parent here and not only the variation.
+ *
+ * @param int $variation_id Variation ID.
+ */
+function intersoccer_clear_course_variation_price_transients($variation_id) {
+    $variation_id = (int) $variation_id;
+    if ($variation_id <= 0) {
+        return;
+    }
+
+    $parent_id = 0;
+    if (function_exists('wp_get_post_parent_id')) {
+        $parent_id = (int) wp_get_post_parent_id($variation_id);
+    }
+    if ($parent_id <= 0 && function_exists('wc_get_product')) {
+        $product = wc_get_product($variation_id);
+        if ($product && method_exists($product, 'get_parent_id')) {
+            $parent_id = (int) $product->get_parent_id();
+        }
+    }
+
+    if (function_exists('wc_delete_product_transients')) {
+        wc_delete_product_transients($variation_id);
+        if ($parent_id > 0) {
+            wc_delete_product_transients($parent_id);
+        }
+    }
+
+    if ($parent_id > 0 && function_exists('wp_cache_delete')) {
+        wp_cache_delete('wc_var_prices_' . $parent_id, 'wc_var_prices');
+    }
+}
+
+/**
+ * Drop the parent variation price cache when the flat-price lock meta changes.
+ *
+ * @param mixed  $meta_id    Meta ID, or a list of IDs on deleted_post_meta.
+ * @param int    $post_id    Variation ID.
+ * @param string $meta_key   Meta key.
+ * @param mixed  $meta_value Meta value (unused).
+ */
+function intersoccer_clear_caches_on_course_lock_meta($meta_id, $post_id, $meta_key, $meta_value = '') {
+    unset($meta_id, $meta_value);
+    if ($meta_key !== '_course_lock_full_price') {
+        return;
+    }
+    intersoccer_clear_course_variation_price_transients((int) $post_id);
 }
 
 /**
@@ -547,6 +601,19 @@ class InterSoccer_Course {
         $hash['intersoccer_course_pricing_day'] = $current_day;
         $hash['intersoccer_course_pricing_version'] = '2';
 
+        $lock_bits = [];
+        if (method_exists($product, 'get_children')) {
+            foreach ((array) $product->get_children() as $child_id) {
+                $child_id = (int) $child_id;
+                if ($child_id <= 0) {
+                    continue;
+                }
+                $locked = function_exists('intersoccer_course_price_is_locked') && intersoccer_course_price_is_locked($child_id);
+                $lock_bits[] = $child_id . ':' . ($locked ? '1' : '0');
+            }
+        }
+        $hash['intersoccer_course_lock_full_price'] = implode(',', $lock_bits);
+
         return $hash;
     }
 }
@@ -554,6 +621,12 @@ class InterSoccer_Course {
 
 if (function_exists('add_filter')) {
     add_filter('woocommerce_get_variation_prices_hash', ['InterSoccer_Course', 'filter_variation_prices_hash'], 10, 3);
+}
+
+if (function_exists('add_action')) {
+    add_action('added_post_meta', 'intersoccer_clear_caches_on_course_lock_meta', 10, 4);
+    add_action('updated_post_meta', 'intersoccer_clear_caches_on_course_lock_meta', 10, 4);
+    add_action('deleted_post_meta', 'intersoccer_clear_caches_on_course_lock_meta', 10, 4);
 }
 
 // Procedural wrappers for backward compatibility

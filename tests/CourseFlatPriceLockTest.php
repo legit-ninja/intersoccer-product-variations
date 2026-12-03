@@ -1,9 +1,10 @@
 <?php
 /**
- * A course variation can be set to charge its regular price only.
+ * A course variation can be set to charge the full course price, with no late-start reduction.
  *
  * Covers the pricing calculator guard, the cart reapply helper, the stored flag
- * on save, and the WPML copy sync. With the flag off nothing changes.
+ * on save, the WPML copy sync, cache clearing, and the prices hash. With the flag
+ * off nothing changes.
  */
 
 use PHPUnit\Framework\TestCase;
@@ -33,6 +34,21 @@ class CourseFlatPriceLockPricedProduct
     public function get_price() { return 325.00; }
 }
 
+class CourseFlatPriceLockParentProduct
+{
+    private $id;
+    private $children;
+
+    public function __construct(int $id, array $children)
+    {
+        $this->id = $id;
+        $this->children = $children;
+    }
+
+    public function get_id() { return $this->id; }
+    public function get_children() { return $this->children; }
+}
+
 class CourseFlatPriceLockTest extends TestCase
 {
     private const PRODUCT_ID = 71000;
@@ -40,6 +56,8 @@ class CourseFlatPriceLockTest extends TestCase
     private const FR_ID = 71002;
     private const DE_ID = 71003;
     private const COURSE_TERM = 71010;
+    private const FR_PARENT = 71031;
+    private const DE_PARENT = 71067;
 
     protected function setUp(): void
     {
@@ -68,7 +86,9 @@ class CourseFlatPriceLockTest extends TestCase
         $GLOBALS['mock_wc_get_product'] = null;
         unset(
             $GLOBALS['intersoccer_test_products'][self::EN_ID],
-            $GLOBALS['intersoccer_test_terms'][self::COURSE_TERM]
+            $GLOBALS['intersoccer_test_terms'][self::COURSE_TERM],
+            $GLOBALS['intersoccer_test_wp_get_post_parent_id_map'],
+            $GLOBALS['intersoccer_test_product_type']
         );
         parent::tearDown();
     }
@@ -90,7 +110,7 @@ class CourseFlatPriceLockTest extends TestCase
         };
     }
 
-    public function testLockedStartedCourseKeepsTheRegularPrice(): void
+    public function testLockedStartedCourseKeepsTheFullCoursePrice(): void
     {
         $this->seedStartedCourse(self::EN_ID, 'yes');
         $this->assertEquals(325.00, InterSoccer_Course::calculate_price(self::PRODUCT_ID, self::EN_ID));
@@ -119,7 +139,7 @@ class CourseFlatPriceLockTest extends TestCase
         }
     }
 
-    public function testFlagOffWithoutSessionRateStillScalesTheRegularPrice(): void
+    public function testFlagOffWithoutSessionRateStillScalesTheFullCoursePrice(): void
     {
         $this->seedStartedCourse(self::EN_ID, 'no', 0);
         $remaining = InterSoccer_Course::calculate_remaining_sessions(self::EN_ID, 12);
@@ -130,7 +150,7 @@ class CourseFlatPriceLockTest extends TestCase
         );
     }
 
-    public function testFutureCourseIsTheRegularPriceWithOrWithoutTheFlag(): void
+    public function testFutureCourseIsTheFullCoursePriceWithOrWithoutTheFlag(): void
     {
         foreach (['yes', 'no'] as $flag) {
             InterSoccer_Course::reset_runtime_cache();
@@ -175,7 +195,7 @@ class CourseFlatPriceLockTest extends TestCase
         $this->assertTrue(intersoccer_course_price_is_locked(self::EN_ID));
     }
 
-    public function testCartLineFromBeforeTheLockIsPutBackToTheRegularPrice(): void
+    public function testCartLineFromBeforeTheLockIsPutBackToTheFullCoursePrice(): void
     {
         $this->seedStartedCourse(self::EN_ID, 'yes');
         $line = ['product_id' => self::PRODUCT_ID, 'variation_id' => self::EN_ID, 'base_price' => 270.00];
@@ -337,5 +357,88 @@ class CourseFlatPriceLockTest extends TestCase
         $this->assertNotFalse($guard);
         $this->assertNotFalse($rescale);
         $this->assertLessThan($rescale, $guard, 'The lock check must come before the JS rescale');
+    }
+
+    public function testFirstTimeLockTickClearsTheParentPriceCache(): void
+    {
+        $parent_id = self::PRODUCT_ID;
+        $cache_key = 'wc_var_prices_' . $parent_id;
+        $GLOBALS['intersoccer_test_wp_get_post_parent_id_map'] = [self::EN_ID => $parent_id];
+        wp_cache_set($cache_key, ['stale' => true], 'wc_var_prices');
+        $this->assertNotFalse(wp_cache_get($cache_key, 'wc_var_prices'));
+
+        do_action('added_post_meta', 1, self::EN_ID, '_course_weekly_discount', '27');
+        $this->assertNotFalse(
+            wp_cache_get($cache_key, 'wc_var_prices'),
+            'A different course key must not use the lock-only cache hook'
+        );
+
+        do_action('added_post_meta', 1, self::EN_ID, '_course_lock_full_price', 'yes');
+        $this->assertFalse(
+            wp_cache_get($cache_key, 'wc_var_prices'),
+            'The first write of the lock flag (added_post_meta) must clear the parent price cache'
+        );
+    }
+
+    public function testSavingTheLockClearsEnglishFrenchAndGermanParentCaches(): void
+    {
+        $this->installWpml();
+        $this->seedCourseProduct();
+        $GLOBALS['intersoccer_test_wp_get_post_parent_id_map'] = [
+            self::EN_ID => self::PRODUCT_ID,
+            self::FR_ID => self::FR_PARENT,
+            self::DE_ID => self::DE_PARENT,
+        ];
+        foreach ([self::PRODUCT_ID, self::FR_PARENT, self::DE_PARENT] as $parent_id) {
+            wp_cache_set('wc_var_prices_' . $parent_id, ['stale' => true], 'wc_var_prices');
+        }
+
+        $this->postCourseForm('yes');
+        intersoccer_save_course_variation_fields(self::EN_ID, 0);
+
+        foreach ([self::PRODUCT_ID => 'English', self::FR_PARENT => 'French', self::DE_PARENT => 'German'] as $parent_id => $label) {
+            $this->assertFalse(
+                wp_cache_get('wc_var_prices_' . $parent_id, 'wc_var_prices'),
+                $label . ' parent variation price cache must be cleared on save'
+            );
+        }
+    }
+
+    public function testVariationPricesHashChangesWhenTheLockFlagChanges(): void
+    {
+        $GLOBALS['intersoccer_test_product_type'] = 'course';
+        $parent = new CourseFlatPriceLockParentProduct(self::PRODUCT_ID, [self::EN_ID]);
+
+        update_post_meta(self::EN_ID, '_course_lock_full_price', 'no');
+        $off = InterSoccer_Course::filter_variation_prices_hash([], $parent, true);
+        update_post_meta(self::EN_ID, '_course_lock_full_price', 'yes');
+        $on = InterSoccer_Course::filter_variation_prices_hash([], $parent, true);
+
+        $this->assertArrayHasKey('intersoccer_course_lock_full_price', $off);
+        $this->assertArrayHasKey('intersoccer_course_lock_full_price', $on);
+        $this->assertSame(self::EN_ID . ':0', $off['intersoccer_course_lock_full_price']);
+        $this->assertSame(self::EN_ID . ':1', $on['intersoccer_course_lock_full_price']);
+        $this->assertNotSame($off, $on);
+    }
+
+    public function testComboDiscountOnALockedLineStartsFromTheFullCoursePrice(): void
+    {
+        $this->seedStartedCourse(self::EN_ID, 'yes');
+        $stale_line = [
+            'product_id' => self::PRODUCT_ID,
+            'variation_id' => self::EN_ID,
+            'base_price' => 270.00,
+        ];
+        $locked_base = intersoccer_locked_course_cart_item_price($stale_line);
+        $this->assertEquals(325.00, $locked_base, 'Combo and campaign rates must start from the locked full course price, not the stale late-start base');
+        // Course second-child combo is 20 percent of base_price after the lock refresh in discounts.php.
+        $this->assertEqualsWithDelta(260.00, $locked_base * (1 - 0.20), 0.01);
+
+        $discounts = file_get_contents(dirname(__DIR__) . '/includes/woocommerce/discounts.php');
+        $refresh = strpos($discounts, 'intersoccer_locked_course_cart_item_price');
+        $apply = strpos($discounts, 'function intersoccer_apply_combo_discounts_to_items');
+        $this->assertNotFalse($refresh);
+        $this->assertNotFalse($apply);
+        $this->assertGreaterThan($apply, $refresh, 'The lock refresh must run inside the combo totals callback');
     }
 }
