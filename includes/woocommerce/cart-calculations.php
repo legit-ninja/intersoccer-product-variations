@@ -805,7 +805,7 @@ function intersoccer_calculate_price($product_id, $variation_id, $camp_days = []
  */
 add_action('updated_post_meta', 'intersoccer_clear_variation_cache_on_course_update', 10, 4);
 function intersoccer_clear_variation_cache_on_course_update($meta_id, $post_id, $meta_key, $meta_value) {
-    if (in_array($meta_key, ['_course_start_date', '_course_total_weeks', '_course_holiday_dates', '_course_weekly_discount'])) {
+    if (in_array($meta_key, ['_course_start_date', '_course_total_weeks', '_course_holiday_dates', '_course_weekly_discount', '_course_lock_full_price'])) {
         $product = wc_get_product($post_id);
         if ($product && $product->is_type('variation')) {
             $parent_id = $product->get_parent_id();
@@ -915,6 +915,10 @@ function intersoccer_inject_course_prorated_price($variation_data, $product, $va
     
     // Update the price HTML to match
     $variation_data['price_html'] = '<span class="price">' . wc_price($prorated_price) . '</span>';
+
+    // Tell the product-page script this price is final so it is not scaled again.
+    $variation_data['intersoccer_lock_full_price'] = function_exists('intersoccer_course_price_is_locked')
+        && intersoccer_course_price_is_locked($variation_id);
     
     // PERFORMANCE OPTIMIZATION: Inject course info directly into variation data
     // This eliminates the need for a separate AJAX call
@@ -1296,6 +1300,11 @@ function intersoccer_add_price_update_script() {
             }
 
             function checkAndUpdateCoursePrice(variation) {
+                // Flat-price course: the server price is final, never scale it by remaining sessions.
+                if (variation && variation.intersoccer_lock_full_price) {
+                    console.log('InterSoccer: Course price is locked to the full course price, skipping late-start scaling');
+                    return;
+                }
                 console.log('InterSoccer: Checking if course price needs updating for variation:', variation);
 
                 // Check if course info is displayed (indicates this is a course with session data)

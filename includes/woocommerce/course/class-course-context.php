@@ -25,6 +25,8 @@ if (!class_exists('InterSoccer_Course_Context')) {
         protected $start_date;
         /** @var array */
         protected $holidays;
+        /** @var bool When true the course always sells at its regular price. */
+        protected $lock_full_price = false;
 
         /**
          * @param int         $product_id
@@ -35,8 +37,9 @@ if (!class_exists('InterSoccer_Course_Context')) {
          * @param float       $session_rate
          * @param string|null $start_date
          * @param array       $holidays
+         * @param bool        $lock_full_price Skip late-start pricing and keep the regular price.
          */
-        public function __construct($product_id, $variation_id, $canonical_variation_id, $base_price, $total_weeks, $session_rate, $start_date, array $holidays) {
+        public function __construct($product_id, $variation_id, $canonical_variation_id, $base_price, $total_weeks, $session_rate, $start_date, array $holidays, $lock_full_price = false) {
             $this->product_id = (int) $product_id;
             $this->variation_id = (int) $variation_id;
             $this->canonical_variation_id = (int) $canonical_variation_id;
@@ -45,6 +48,7 @@ if (!class_exists('InterSoccer_Course_Context')) {
             $this->session_rate = (float) $session_rate;
             $this->start_date = $start_date ?: null;
             $this->holidays = array_values($holidays);
+            $this->lock_full_price = (bool) $lock_full_price;
         }
 
         public function get_product_id() {
@@ -80,6 +84,15 @@ if (!class_exists('InterSoccer_Course_Context')) {
         }
 
         /**
+         * True when the variation is set to charge the full course price (no late-start reduction).
+         *
+         * @return bool
+         */
+        public function is_full_price_locked() {
+            return $this->lock_full_price;
+        }
+
+        /**
          * Build a deterministic signature based on pricing meta.
          *
          * @return string
@@ -90,7 +103,8 @@ if (!class_exists('InterSoccer_Course_Context')) {
                 $this->total_weeks,
                 $this->session_rate,
                 $this->start_date ?: 'no-start',
-                md5(json_encode($this->holidays))
+                md5(json_encode($this->holidays)),
+                $this->lock_full_price ? 'lock-full-price' : 'prorate'
             ]);
         }
 

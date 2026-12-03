@@ -108,6 +108,16 @@ function intersoccer_add_course_variation_fields($loop, $variation_data, $variat
         'custom_attributes' => ['step' => '0.01', 'min' => 0],
     ]);
 
+    woocommerce_wp_checkbox([
+        'id' => '_course_lock_full_price[' . $loop . ']',
+        'label' => __('Charge the full course price (do not reduce the price for a late start)', 'intersoccer-product-variations'),
+        'description' => __('When ticked, customers pay the full course price even after the course has started. Session Rate is ignored. Saved on the French and German copies too.', 'intersoccer-product-variations'),
+        'desc_tip' => true,
+        'value' => (function_exists('intersoccer_course_price_is_locked') ? intersoccer_course_price_is_locked($variation_id) : get_post_meta($variation_id, '_course_lock_full_price', true) === 'yes') ? 'yes' : 'no',
+        'cbvalue' => 'yes',
+        'wrapper_class' => 'form-row form-row-full',
+    ]);
+
     // Holiday dates repeater
     $holiday_dates = get_post_meta($variation_id, '_course_holiday_dates', true) ?: [];
     ?>
@@ -468,6 +478,14 @@ function intersoccer_save_course_variation_fields($variation_id, $loop)
         $weekly_discount = floatval($_POST['_course_weekly_discount'][$loop]);                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            update_post_meta($variation_id, '_course_weekly_discount', $weekly_discount);
     }
 
+    // The variation form always posts a checkbox state: ticked sends 'yes', unticked sends nothing.
+    // Only write when the field was on the form (the course section posts the weeks field with it),
+    // so API or quick-edit saves that omit the whole course block leave the flag alone.
+    if (isset($_POST['_course_total_weeks'][$loop]) || isset($_POST['_course_start_date'][$loop])) {
+        $lock_posted = isset($_POST['_course_lock_full_price'][$loop]) && $_POST['_course_lock_full_price'][$loop] === 'yes';
+        update_post_meta($variation_id, '_course_lock_full_price', $lock_posted ? 'yes' : 'no');
+    }
+
     // A hidden present flag, or a posted holiday_dates array, is an explicit update.
     // Saves that omit both leave the stored holiday dates in place.
     $holiday_dates = intersoccer_save_course_holiday_dates($variation_id, $loop);
@@ -490,8 +508,16 @@ function intersoccer_save_course_variation_fields($variation_id, $loop)
     // IMPORTANT: We do NOT automatically set the Regular Price here
     // The Regular Price is a static price manually set by the admin
     // The session rate is ONLY used for frontend calculation after the course starts
-    // Clear transients to ensure changes take effect
-    wc_delete_product_transients($variation_id);
+    // Clear variation and parent price transients so a first-time lock tick is visible
+    if (function_exists('intersoccer_clear_course_variation_price_transients')) {
+        intersoccer_clear_course_variation_price_transients($variation_id);
+    } else {
+        wc_delete_product_transients($variation_id);
+        $parent_id = (int) wp_get_post_parent_id($variation_id);
+        if ($parent_id) {
+            wc_delete_product_transients($parent_id);
+        }
+    }
 
     // Sync course metadata to WPML translations
     intersoccer_sync_course_metadata_to_translations($variation_id, $start_date, $total_weeks, $holiday_dates, $weekly_discount, $end_date);
@@ -1324,6 +1350,16 @@ function intersoccer_save_camp_variation_fields($variation_id, $loop) {
 }
 
 /**
+ * Read the flat-price flag stored directly on one variation (no WPML fallback).
+ *
+ * @param int $variation_id Source variation ID.
+ * @return bool
+ */
+function intersoccer_course_price_is_locked_on_source($variation_id) {
+    return get_post_meta((int) $variation_id, '_course_lock_full_price', true) === 'yes';
+}
+
+/**
  * Sync course metadata to all WPML translations of the variation
  *
  * @param int $variation_id Original variation ID
@@ -1379,11 +1415,17 @@ function intersoccer_sync_course_metadata_to_translations($variation_id, $start_
         update_post_meta($translated_variation_id, '_course_holiday_dates', $holiday_dates);
         update_post_meta($translated_variation_id, '_course_weekly_discount', $weekly_discount);
         update_post_meta($translated_variation_id, '_end_date', $end_date);
+        // The flat-price flag lives on the source variation, so every caller of this sync carries it.
+        update_post_meta($translated_variation_id, '_course_lock_full_price', intersoccer_course_price_is_locked_on_source($variation_id) ? 'yes' : 'no');
 
         // IMPORTANT: We do NOT automatically set the Regular Price
         // The Regular Price is manually set by the admin and should remain static
-        // Clear transients to ensure changes take effect
-        wc_delete_product_transients($translated_variation_id);
+        // Clear this copy and its parent (the French or German product) so late-start prices are not cached
+        if (function_exists('intersoccer_clear_course_variation_price_transients')) {
+            intersoccer_clear_course_variation_price_transients($translated_variation_id);
+        } else {
+            wc_delete_product_transients($translated_variation_id);
+        }
 
         if (defined('WP_DEBUG') && WP_DEBUG) {
             intersoccer_debug('Synced course metadata from variation ' . $variation_id . ' to translated variation ' . $translated_variation_id . ' (' . $lang_code . ')');
@@ -1421,6 +1463,7 @@ function intersoccer_sync_course_metadata_on_translation_complete($post_id, $dat
         '_course_total_weeks',
         '_course_holiday_dates',
         '_course_weekly_discount',
+        '_course_lock_full_price',
         '_end_date',
         '_price',
         '_regular_price'
@@ -1436,8 +1479,12 @@ function intersoccer_sync_course_metadata_on_translation_complete($post_id, $dat
         }
     }
 
-    // Clear transients
-    wc_delete_product_transients($post_id);
+    // Clear this copy and its parent product price transients
+    if (function_exists('intersoccer_clear_course_variation_price_transients')) {
+        intersoccer_clear_course_variation_price_transients($post_id);
+    } else {
+        wc_delete_product_transients($post_id);
+    }
 }
 
 /**
