@@ -1841,6 +1841,13 @@ function intersoccer_apply_combo_discounts_to_items($cart) {
     // Reset all items to base price
     foreach ($cart->get_cart() as $cart_item_key => $cart_item) {
         if (isset($cart_item['base_price'])) {
+            if (function_exists('intersoccer_locked_course_cart_item_price')) {
+                $locked_price = intersoccer_locked_course_cart_item_price($cart_item);
+                if ($locked_price !== false) {
+                    $cart_item['base_price'] = $locked_price;
+                    $cart->cart_contents[$cart_item_key]['base_price'] = $locked_price;
+                }
+            }
             $cart_item['data']->set_price((float) $cart_item['base_price']);
             $cart->cart_contents[$cart_item_key]['discount_note'] = '';
             $cart->cart_contents[$cart_item_key]['discount_amount'] = 0;

@@ -36,6 +36,16 @@ if (!class_exists('InterSoccer_Course_Pricing_Calculator')) {
                 ];
             }
 
+            // Flat-price courses never reduce the price for a late start. Remaining
+            // sessions are still reported so course info stays accurate.
+            if ($context->is_full_price_locked()) {
+                return [
+                    'price' => $base_price,
+                    'remaining_sessions' => $this->schedule_calculator->calculate_remaining_sessions($context, $current_date),
+                    'guard' => 'lock_full_price',
+                ];
+            }
+
             $start_date = $context->get_start_date();
             if ($start_date && preg_match('/^\d{4}-\d{2}-\d{2}$/', $start_date)) {
                 $start = new DateTime($start_date);

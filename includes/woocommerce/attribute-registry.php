@@ -693,6 +693,7 @@ function intersoccer_pm_duplicate_variation_meta_keys($product_type) {
             '_course_total_weeks',
             '_course_holiday_dates',
             '_course_weekly_discount',
+            '_course_lock_full_price',
             '_end_date',
         ];
 

@@ -92,6 +92,47 @@ function intersoccer_get_course_meta($variation_id, $meta_key, $default = null) 
 }
 
 /**
+ * Whether a course variation is set to charge the regular price only.
+ *
+ * The flag is stored as 'yes' or 'no' in `_course_lock_full_price`. A missing or empty
+ * value means off, so existing courses keep late-start pricing. A translated copy with
+ * no value of its own follows the original-language variation (see intersoccer_get_course_meta()).
+ *
+ * @param int $variation_id Variation ID (any language).
+ * @return bool
+ */
+function intersoccer_course_price_is_locked($variation_id) {
+    $variation_id = (int) $variation_id;
+    if ($variation_id <= 0) {
+        return false;
+    }
+    $value = intersoccer_get_course_meta($variation_id, '_course_lock_full_price', '');
+    return $value === 'yes' || $value === '1' || $value === 1 || $value === true;
+}
+
+/**
+ * Regular price for a cart line whose course is set to charge the regular price only.
+ *
+ * Carts built before the flag was switched on still hold a reduced base_price. Totals use
+ * this value to put such a line back to the regular price. Other lines return false and are
+ * left exactly as they are.
+ *
+ * @param array $cart_item WooCommerce cart item.
+ * @return float|false Regular price, or false when the line is not a locked course.
+ */
+function intersoccer_locked_course_cart_item_price($cart_item) {
+    $variation_id = isset($cart_item['variation_id']) ? (int) $cart_item['variation_id'] : 0;
+    $product_id = isset($cart_item['product_id']) ? (int) $cart_item['product_id'] : 0;
+    if ($variation_id <= 0 || $product_id <= 0 || !intersoccer_course_price_is_locked($variation_id)) {
+        return false;
+    }
+    if (!class_exists('InterSoccer_Course')) {
+        return false;
+    }
+    return (float) InterSoccer_Course::calculate_price($product_id, $variation_id);
+}
+
+/**
  * Class to handle course-specific calculations.
  */
 if (!class_exists('InterSoccer_Course')) {
