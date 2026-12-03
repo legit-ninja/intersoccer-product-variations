@@ -5,6 +5,11 @@ All notable changes to the InterSoccer Product Variations plugin will be documen
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Course variations have a "Charge the regular price only (do not reduce the price for a late start)" checkbox. When ticked, the course sells at its Regular Price after it has started, on the product page, in the price AJAX calls, in the cart, and at checkout. It is off by default, so existing courses price as before. The setting is copied to the French and German variations.
+
 ## [2.12.3] - 2026-12-03
 
 ### Added
