@@ -5,6 +5,12 @@ All notable changes to the InterSoccer Product Variations plugin will be documen
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.12.3] - 2026-12-03
+
+### Added
+- Program Manager product detail view now shows each course variation's start date, end date, and total sessions as read-only text (#215).
+- A non-blocking admin warning when a course variation's start date is not on its course day, or when a listed holiday falls on a different weekday or outside the start-to-end range (#216).
+
 ## [2.11.25] - 2026-11-25
 
 ### Added
