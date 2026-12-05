@@ -6,12 +6,12 @@ This plugin enhances the WooCommerce booking system for InterSoccer Switzerland 
 Taxonomy standard (attributes, term shapes, order-meta keys, distressed bands): InterSoccer Project Context — `docs/taxonomy-standard.md`.
 
 ## Version
-- **Version: 2.11.4**
-- Release Date: November 3, 2026
+- **Version: 2.12.4**
+- Release Date: December 4, 2026
 
 ## Camp schedule meta (2.7.18+)
 
-Camp variations store `_camp_start_date`, `_camp_end_date`, and `_camp_week_index`. Program Manager can edit/pre-fill these and seed them from camp-terms via `wp intersoccer migrate-camp-dates`. Parsing dates from `pa_camp-terms` remains a **deprecated fallback** during migration — see `scratch/BACKLOG-remove-camp-terms-date-parse.md` and `.cursor/rules/camp-date-meta.mdc`.
+Camp variations store `_camp_start_date`, `_camp_end_date`, and `_camp_week_index`. Program Manager can edit/pre-fill these and seed them from camp-terms via `wp intersoccer migrate-camp-dates`. That command dry-runs unless `--apply` is passed. Parsing dates from `pa_camp-terms` remains a **deprecated fallback** during migration — see `scratch/BACKLOG-remove-camp-terms-date-parse.md` and `.cursor/rules/camp-date-meta.mdc`.
 
 ## Program Manager + WPML (EN source of truth)
 
@@ -24,7 +24,7 @@ When FR/DE variation siblings already exist, saving camp schedule, venue, course
 ## Catalogue year-roll (Bulk Duplicate)
 
 - Seasons stay **evergreen** (`pa_program-season`: Autumn/Winter/Spring/Summer). Year lives on **`pa_program-year`** and in product titles — do **not** create `Autumn 2027`-style season terms.
-- Select rows → Bulk Actions **Duplicate to year…** → year/season fields appear beside the dropdown → Apply. Creates **Draft** clones (checked rows only) with year/season/title updates. Prices and camp/course dates are **not** copied — edit those, then **Sync all languages (WPML)**, then Publish.
+- Select rows → Bulk Actions **Duplicate to year…** → year/season fields appear beside the dropdown → Apply. Creates **Draft** clones (checked rows only) with year/season/title updates. Prices are copied. Camp and course start and end dates shift forward 52 weeks (364 days) so weekdays stay the same. Holiday dates are left empty for the office. Review dates, then **Sync all languages (WPML)**, then Publish.
 - List bulk actions (**Refresh**, **Scaffold**, **Duplicate to year**, **Sync WPML**) run one program at a time with a progress overlay (N of M, tallies, soft cancel). Without JavaScript, the classic full-page POST still works.
 - Lifecycle: **Publish** = live; **Private** = retired sold years (orders still resolve); **Draft** = WIP. No auto-close of products/variations; roster close remains Reports/Rosters-only.
 - Same-season course discounts and sibling season filters key on **`season|pa_program-year`** so evergreen Autumn does not cross-discount across years.

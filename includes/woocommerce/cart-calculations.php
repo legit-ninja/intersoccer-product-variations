@@ -466,14 +466,22 @@ function intersoccer_validate_cart_item($passed, $product_id, $quantity, $variat
             $login_url = function_exists('wc_get_account_endpoint_url')
                 ? wc_get_account_endpoint_url('dashboard')
                 : wp_login_url();
-            wc_add_notice(
-                sprintf(
-                    /* translators: %s: login/register URL */
-                    __('Please <a href="%s">log in or register</a> to book this product.', 'intersoccer-product-variations'),
-                    esc_url($login_url)
-                ),
-                'error'
+            if (function_exists('intersoccer_pv_account_url_with_return')) {
+                $login_url = intersoccer_pv_account_url_with_return(
+                    $login_url,
+                    (int) $product_id,
+                    function_exists('intersoccer_pv_add_to_cart_return_selections')
+                        ? intersoccer_pv_add_to_cart_return_selections($variations, (int) $quantity, (int) $variation_id)
+                        : []
+                );
+            }
+            $guest_notice = sprintf(
+                /* translators: %s: login/register URL */
+                __('Please <a href="%s">log in or register</a> to book this product.', 'intersoccer-product-variations'),
+                esc_url($login_url)
             );
+            $guest_notice = str_replace('<a href="', '<a class="intersoccer-booking-return-link" href="', $guest_notice);
+            wc_add_notice($guest_notice, 'error');
             $passed = false;
             intersoccer_warning('Cart validation failed: guest attempted ATC on attendee-required product ' . $product_id);
         } else {
@@ -549,6 +557,18 @@ function intersoccer_fix_add_to_cart_redirect($url) {
             WC()->session->__unset('intersoccer_redirect_url');
             return $stored_url;
         }
+        $product_id = isset($_REQUEST['add-to-cart']) ? absint($_REQUEST['add-to-cart']) : 0;
+        if ($product_id > 0 && function_exists('intersoccer_pv_booking_return_url')) {
+            $return_url = intersoccer_pv_booking_return_url(
+                $product_id,
+                function_exists('intersoccer_pv_add_to_cart_return_selections')
+                    ? intersoccer_pv_add_to_cart_return_selections()
+                    : []
+            );
+            if ($return_url !== '') {
+                return $return_url;
+            }
+        }
     }
 
     return $url;
@@ -570,7 +590,19 @@ function intersoccer_fix_validation_fail_redirect($referer) {
         return $referer;
     }
     
-    $product_url = get_permalink($product_id);
+    $product_url = '';
+    if (function_exists('intersoccer_pv_booking_return_url')) {
+        $product_url = intersoccer_pv_booking_return_url(
+            $product_id,
+            function_exists('intersoccer_pv_add_to_cart_return_selections')
+                ? intersoccer_pv_add_to_cart_return_selections()
+                : []
+        );
+    }
+    if ($product_url === '' && function_exists('get_permalink')) {
+        $permalink = get_permalink($product_id);
+        $product_url = is_string($permalink) ? $permalink : '';
+    }
     if (!$product_url) {
         return $referer;
     }
@@ -773,7 +805,7 @@ function intersoccer_calculate_price($product_id, $variation_id, $camp_days = []
  */
 add_action('updated_post_meta', 'intersoccer_clear_variation_cache_on_course_update', 10, 4);
 function intersoccer_clear_variation_cache_on_course_update($meta_id, $post_id, $meta_key, $meta_value) {
-    if (in_array($meta_key, ['_course_start_date', '_course_total_weeks', '_course_holiday_dates', '_course_weekly_discount'])) {
+    if (in_array($meta_key, ['_course_start_date', '_course_total_weeks', '_course_holiday_dates', '_course_weekly_discount', '_course_lock_full_price'])) {
         $product = wc_get_product($post_id);
         if ($product && $product->is_type('variation')) {
             $parent_id = $product->get_parent_id();
@@ -883,6 +915,10 @@ function intersoccer_inject_course_prorated_price($variation_data, $product, $va
     
     // Update the price HTML to match
     $variation_data['price_html'] = '<span class="price">' . wc_price($prorated_price) . '</span>';
+
+    // Tell the product-page script this price is final so it is not scaled again.
+    $variation_data['intersoccer_lock_full_price'] = function_exists('intersoccer_course_price_is_locked')
+        && intersoccer_course_price_is_locked($variation_id);
     
     // PERFORMANCE OPTIMIZATION: Inject course info directly into variation data
     // This eliminates the need for a separate AJAX call
@@ -1264,6 +1300,11 @@ function intersoccer_add_price_update_script() {
             }
 
             function checkAndUpdateCoursePrice(variation) {
+                // Flat-price course: the server price is final, never scale it by remaining sessions.
+                if (variation && variation.intersoccer_lock_full_price) {
+                    console.log('InterSoccer: Course price is locked to the full course price, skipping late-start scaling');
+                    return;
+                }
                 console.log('InterSoccer: Checking if course price needs updating for variation:', variation);
 
                 // Check if course info is displayed (indicates this is a course with session data)

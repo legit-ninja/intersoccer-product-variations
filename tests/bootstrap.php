@@ -214,17 +214,28 @@ if (!function_exists('load_textdomain')) {
 if (!function_exists('_n')) {
     function _n($single, $plural, $number, $domain = 'default') {
         $index = (int) $number === 1 ? 0 : 1;
+        $translation = $index === 0 ? $single : $plural;
         if (function_exists('translate')) {
             $key = $single . "\0" . $plural;
             $translated = translate($key, $domain);
             if ($translated !== $key && str_contains($translated, "\0")) {
                 $parts = explode("\0", $translated);
                 if (isset($parts[$index])) {
-                    return $parts[$index];
+                    $translation = $parts[$index];
                 }
             }
         }
-        return $index === 0 ? $single : $plural;
+        if (class_exists('MockFilters') && isset(MockFilters::$filters['ngettext_' . $domain])) {
+            return call_user_func(
+                MockFilters::$filters['ngettext_' . $domain],
+                $translation,
+                $single,
+                $plural,
+                $number,
+                $domain
+            );
+        }
+        return $translation;
     }
 }
 
@@ -285,6 +296,10 @@ if (!function_exists('add_action')) {
             $GLOBALS['intersoccer_test_actions'][$hook][$priority] = [];
         }
         $GLOBALS['intersoccer_test_actions'][$hook][$priority][] = $callback;
+        if (!isset($GLOBALS['intersoccer_test_action_accepted_args'][$hook][$priority])) {
+            $GLOBALS['intersoccer_test_action_accepted_args'][$hook][$priority] = [];
+        }
+        $GLOBALS['intersoccer_test_action_accepted_args'][$hook][$priority][] = (int) $accepted_args;
         return true;
     }
 }
@@ -315,6 +330,13 @@ if (!function_exists('intersoccer_error')) {
 
 if (!function_exists('wp_get_post_terms')) {
     function wp_get_post_terms($post_id, $taxonomy, $args = []) {
+        $post_id = (int) $post_id;
+        if (
+            isset($GLOBALS['intersoccer_test_post_terms'][$post_id][$taxonomy])
+            && is_array($GLOBALS['intersoccer_test_post_terms'][$post_id][$taxonomy])
+        ) {
+            return $GLOBALS['intersoccer_test_post_terms'][$post_id][$taxonomy];
+        }
         return [];
     }
 }
@@ -454,6 +476,8 @@ if (!function_exists('get_transient')) {
 
 if (!function_exists('set_transient')) {
     function set_transient($transient, $value, $expiration = 0) {
+        unset($expiration);
+        intersoccer_test_record_write('set_transient', (string) $transient);
         $GLOBALS['intersoccer_test_transients'][$transient] = $value;
         return true;
     }
@@ -494,6 +518,20 @@ if (!function_exists('current_time')) {
 
 if (!function_exists('update_option')) {
     function update_option($option, $value, $autoload = null) {
+        unset($autoload);
+        intersoccer_test_record_write('update_option', (string) $option);
+        $GLOBALS['intersoccer_test_options'][$option] = $value;
+        return true;
+    }
+}
+
+if (!function_exists('add_option')) {
+    function add_option($option, $value = '', $deprecated = '', $autoload = 'yes') {
+        unset($deprecated, $autoload);
+        intersoccer_test_record_write('add_option', (string) $option);
+        if (array_key_exists($option, $GLOBALS['intersoccer_test_options'] ?? [])) {
+            return false;
+        }
         $GLOBALS['intersoccer_test_options'][$option] = $value;
         return true;
     }
@@ -514,6 +552,7 @@ if (!function_exists('get_option')) {
 
 if (!function_exists('delete_option')) {
     function delete_option($option) {
+        intersoccer_test_record_write('delete_option', (string) $option);
         unset($GLOBALS['intersoccer_test_options'][$option]);
         return true;
     }
@@ -560,8 +599,28 @@ if (!function_exists('did_action')) {
 }
 
 if (!function_exists('current_user_can')) {
-    function current_user_can($capability) {
+    function current_user_can($capability, ...$args) {
+        unset($args);
+        if (isset($GLOBALS['intersoccer_test_user_caps']) && is_array($GLOBALS['intersoccer_test_user_caps'])) {
+            return !empty($GLOBALS['intersoccer_test_user_caps'][$capability]);
+        }
         return true;
+    }
+}
+
+if (!function_exists('get_current_screen')) {
+    function get_current_screen() {
+        return $GLOBALS['intersoccer_test_current_screen'] ?? null;
+    }
+}
+
+if (!function_exists('get_the_ID')) {
+    function get_the_ID() {
+        if (array_key_exists('intersoccer_test_the_id', $GLOBALS)) {
+            return (int) $GLOBALS['intersoccer_test_the_id'];
+        }
+        global $post;
+        return (is_object($post) && isset($post->ID)) ? (int) $post->ID : 0;
     }
 }
 
@@ -680,9 +739,58 @@ if (!function_exists('update_user_meta')) {
 // Load the plugin files we need for testing
 require_once dirname(__DIR__) . '/includes/woocommerce/product-course.php';
 
+if (!function_exists('intersoccer_test_record_meta_access')) {
+    function intersoccer_test_record_meta_access($function, ...$parts) {
+        if (!isset($GLOBALS['intersoccer_test_meta_access_log']) || !is_array($GLOBALS['intersoccer_test_meta_access_log'])) {
+            return;
+        }
+        $GLOBALS['intersoccer_test_meta_access_log'][] = array_merge([(string) $function], $parts);
+    }
+}
+
 // Define basic WordPress functions that our tests need
 if (!function_exists('get_post_meta')) {
-    function get_post_meta($post_id, $key, $single = false) {
+    function get_post_meta($post_id, $key = '', $single = false) {
+        intersoccer_test_record_meta_access('get_post_meta', $post_id, $key, $single);
+        if ($key === '' || $key === null) {
+            $out = [];
+            if (class_exists('MockMetaData') && isset(MockMetaData::$data[$post_id]) && is_array(MockMetaData::$data[$post_id])) {
+                foreach (MockMetaData::$data[$post_id] as $meta_key => $meta_value) {
+                    $out[$meta_key] = is_array($meta_value) ? $meta_value : [$meta_value];
+                }
+            }
+            if (!empty($GLOBALS['intersoccer_test_wcml_filter_all_meta'])) {
+                $lang = (string) ($GLOBALS['intersoccer_test_wpml_current_language'] ?? '');
+                if ($lang !== '' && $lang !== 'all' && !empty($GLOBALS['intersoccer_test_term_translations']) && is_array($GLOBALS['intersoccer_test_term_translations'])) {
+                    foreach ($out as $meta_key => $meta_value) {
+                        $meta_key = (string) $meta_key;
+                        if (strpos($meta_key, 'attribute_') !== 0) {
+                            continue;
+                        }
+                        $taxonomy = substr($meta_key, 10);
+                        $slug = is_array($meta_value) ? (string) ($meta_value[0] ?? '') : (string) $meta_value;
+                        if ($slug === '' || empty($GLOBALS['intersoccer_test_term_translations'][$taxonomy])) {
+                            continue;
+                        }
+                        $maps = $GLOBALS['intersoccer_test_term_translations'][$taxonomy];
+                        if (isset($maps[$slug][$lang]) && $maps[$slug][$lang]) {
+                            $out[$meta_key] = [(string) $maps[$slug][$lang]];
+                            continue;
+                        }
+                        foreach ($maps as $source_slug => $map) {
+                            if (!is_array($map)) {
+                                continue;
+                            }
+                            if (in_array($slug, $map, true) && !empty($map[$lang])) {
+                                $out[$meta_key] = [(string) $map[$lang]];
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            return $out;
+        }
         if (class_exists('CourseInfoMockData') && isset(CourseInfoMockData::$post_meta[$post_id][$key])) {
             return CourseInfoMockData::$post_meta[$post_id][$key];
         }
@@ -693,8 +801,24 @@ if (!function_exists('get_post_meta')) {
     }
 }
 
+if (!function_exists('intersoccer_test_record_write')) {
+    function intersoccer_test_record_write($function, ...$parts) {
+        if (!isset($GLOBALS['intersoccer_test_meta_write_log']) || !is_array($GLOBALS['intersoccer_test_meta_write_log'])) {
+            return;
+        }
+        $GLOBALS['intersoccer_test_meta_write_log'][] = array_merge([(string) $function], $parts);
+    }
+}
+
 if (!function_exists('update_post_meta')) {
     function update_post_meta($post_id, $key, $value) {
+        intersoccer_test_record_write('update_post_meta', (int) $post_id, (string) $key);
+        if (!empty($GLOBALS['intersoccer_test_record_update_post_meta'])) {
+            if (!isset($GLOBALS['intersoccer_test_update_post_meta_calls']) || !is_array($GLOBALS['intersoccer_test_update_post_meta_calls'])) {
+                $GLOBALS['intersoccer_test_update_post_meta_calls'] = [];
+            }
+            $GLOBALS['intersoccer_test_update_post_meta_calls'][] = [$post_id, $key, $value];
+        }
         if (class_exists('MockMetaData')) {
             MockMetaData::$data[$post_id][$key] = $value;
             return true;
@@ -703,13 +827,44 @@ if (!function_exists('update_post_meta')) {
     }
 }
 
+if (!function_exists('add_post_meta')) {
+    function add_post_meta($post_id, $key, $value, $unique = false) {
+        intersoccer_test_record_write('add_post_meta', (int) $post_id, (string) $key);
+        if ($unique && class_exists('MockMetaData') && isset(MockMetaData::$data[$post_id][$key])) {
+            return false;
+        }
+        if (class_exists('MockMetaData')) {
+            MockMetaData::$data[$post_id][$key] = $value;
+        }
+        return true;
+    }
+}
+
 if (!function_exists('delete_post_meta')) {
     function delete_post_meta($post_id, $key) {
+        intersoccer_test_record_write('delete_post_meta', (int) $post_id, (string) $key);
         if (class_exists('MockMetaData') && isset(MockMetaData::$data[$post_id][$key])) {
             unset(MockMetaData::$data[$post_id][$key]);
             return true;
         }
         return true;
+    }
+}
+
+if (!function_exists('wp_set_object_terms')) {
+    function wp_set_object_terms($object_id, $terms, $taxonomy, $append = false) {
+        intersoccer_test_record_write('wp_set_object_terms', (int) $object_id, (string) $taxonomy);
+        if (isset($GLOBALS['intersoccer_test_wp_set_object_terms']) && is_callable($GLOBALS['intersoccer_test_wp_set_object_terms'])) {
+            return call_user_func($GLOBALS['intersoccer_test_wp_set_object_terms'], $object_id, $terms, $taxonomy, $append);
+        }
+        return [];
+    }
+}
+
+if (!function_exists('update_meta_cache')) {
+    function update_meta_cache($meta_type, $object_ids) {
+        intersoccer_test_record_meta_access('update_meta_cache', $meta_type, $object_ids);
+        return [];
     }
 }
 
@@ -732,6 +887,15 @@ if (!function_exists('wp_cache_delete')) {
 
 if (!function_exists('get_post_field')) {
     function get_post_field($field, $post = null, $context = 'display') {
+        $post_id = is_object($post) ? (int) ($post->ID ?? 0) : (int) $post;
+        if (
+            $post_id > 0
+            && isset($GLOBALS['intersoccer_test_post_fields'][$post_id])
+            && is_array($GLOBALS['intersoccer_test_post_fields'][$post_id])
+            && array_key_exists($field, $GLOBALS['intersoccer_test_post_fields'][$post_id])
+        ) {
+            return $GLOBALS['intersoccer_test_post_fields'][$post_id][$field];
+        }
         return '';
     }
 }
@@ -948,6 +1112,13 @@ if (!function_exists('intersoccer_test_wpml_term_query_language')) {
 if (!function_exists('get_term_by')) {
     function get_term_by($field, $value, $taxonomy = '', $output = OBJECT, $filter = 'raw') {
         if (!empty($GLOBALS['intersoccer_test_terms']) && is_array($GLOBALS['intersoccer_test_terms'])) {
+            if (($field === 'id' || $field === 'term_id') && isset($GLOBALS['intersoccer_test_terms'][(int) $value])) {
+                $term_id = (int) $value;
+                $row = $GLOBALS['intersoccer_test_terms'][$term_id];
+                if ($taxonomy === '' || !isset($row['taxonomy']) || $row['taxonomy'] === $taxonomy) {
+                    return get_term($term_id, $taxonomy);
+                }
+            }
             $current_lang = intersoccer_test_wpml_term_query_language();
             foreach ($GLOBALS['intersoccer_test_terms'] as $term_id => $row) {
                 if ($taxonomy !== '' && isset($row['taxonomy']) && $row['taxonomy'] !== $taxonomy) {

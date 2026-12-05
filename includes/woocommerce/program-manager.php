@@ -16,6 +16,13 @@ if (!defined('ABSPATH')) {
 	exit;
 }
 
+if (!function_exists('intersoccer_admin_parse_date')) {
+	$intersoccer_admin_date_format = __DIR__ . '/admin-date-format.php';
+	if (file_exists($intersoccer_admin_date_format)) {
+		require_once $intersoccer_admin_date_format;
+	}
+}
+
 class InterSoccer_Program_Manager {
 
 	const NONCE_ACTION = 'intersoccer_pm_nonce';
@@ -77,10 +84,18 @@ class InterSoccer_Program_Manager {
 			'2.8.4.0'
 		);
 
+		wp_enqueue_script('jquery-ui-datepicker');
+		wp_enqueue_script(
+			'intersoccer-admin-date-format',
+			INTERSOCCER_PRODUCT_VARIATIONS_PLUGIN_URL . 'js/admin-date-format.js',
+			['jquery', 'jquery-ui-datepicker'],
+			'1.0.0',
+			true
+		);
 		wp_enqueue_script(
 			'intersoccer-program-manager',
 			INTERSOCCER_PRODUCT_VARIATIONS_PLUGIN_URL . 'js/program-manager.js',
-			['jquery'],
+			['jquery', 'intersoccer-admin-date-format'],
 			'2.8.4.0',
 			true
 		);
@@ -88,19 +103,15 @@ class InterSoccer_Program_Manager {
 		wp_localize_script('intersoccer-program-manager', 'intersoccerPM', [
 			'ajax_url'                 => admin_url('admin-ajax.php'),
 			'nonce'                    => wp_create_nonce(self::NONCE_ACTION),
-			'variation_health_nonce'   => wp_create_nonce('intersoccer_variation_health_nonce'),
-			'course_holiday_fix_nonce' => wp_create_nonce('intersoccer_course_holiday_fix_nonce'),
 			'page_url'                 => menu_page_url(self::PAGE_SLUG, false),
 			'i18n'     => [
 				'confirm_create'    => __('Create this program as a Draft product?', 'intersoccer-product-variations'),
 				'confirm_duplicate' => __('Duplicate this program? A new Draft product will be created.', 'intersoccer-product-variations'),
-				'confirm_refresh'   => __('Refresh attributes on all unhealthy variations? This applies default values for missing fields.', 'intersoccer-product-variations'),
 				'confirm_sync_wpml' => __('Sync all languages (WPML)? This creates or refreshes FR/DE product and variation translations from English, copying shared attribute slugs, schedule, prices, and course meta.', 'intersoccer-product-variations'),
 				'saving'            => __('Saving…', 'intersoccer-product-variations'),
 				'saved'             => __('Saved', 'intersoccer-product-variations'),
 				'error'             => __('Error', 'intersoccer-product-variations'),
 				'creating'          => __('Creating program…', 'intersoccer-product-variations'),
-				'refreshing'        => __('Refreshing…', 'intersoccer-product-variations'),
 				'syncing_wpml'      => __('Syncing WPML languages…', 'intersoccer-product-variations'),
 				'select_type'       => __('Please select a program type.', 'intersoccer-product-variations'),
 				'enter_name'        => __('Please enter a program name.', 'intersoccer-product-variations'),
@@ -114,7 +125,6 @@ class InterSoccer_Program_Manager {
 				'bulk_cancelled'    => __('Bulk action stopped.', 'intersoccer-product-variations'),
 				'bulk_reloading'    => __('Reloading…', 'intersoccer-product-variations'),
 				'bulk_select_items' => __('Select one or more programs before applying a bulk action.', 'intersoccer-product-variations'),
-				'bulk_title_refresh'=> __('Refresh Variation Attributes', 'intersoccer-product-variations'),
 				'bulk_title_scaffold'=> __('Auto-scaffold Missing Variations', 'intersoccer-product-variations'),
 				'bulk_title_duplicate'=> __('Duplicate to year…', 'intersoccer-product-variations'),
 				'bulk_title_wpml'   => __('Sync all languages (WPML)', 'intersoccer-product-variations'),
@@ -322,6 +332,29 @@ class InterSoccer_Program_Manager {
 			$missing[] = '_regular_price';
 		}
 
+		if ($product_type === 'camp' || $product_type === 'course') {
+			$parent_id = (int) $variation->get_parent_id();
+			$program_year = function_exists('intersoccer_get_product_program_year')
+				? intersoccer_pm_normalize_program_year((string) intersoccer_get_product_program_year($parent_id))
+				: '';
+			if ($program_year !== '' && ctype_digit($program_year)) {
+				$start_key = ($product_type === 'camp') ? '_camp_start_date' : '_course_start_date';
+				$end_key   = ($product_type === 'camp') ? '_camp_end_date' : '_end_date';
+				$start     = (string) get_post_meta($variation_id, $start_key, true);
+				if ($start !== '' && preg_match('/^(\d{4})-\d{2}-\d{2}$/', $start, $start_match)) {
+					$schedule_year = (int) $start_match[1];
+					$end           = (string) get_post_meta($variation_id, $end_key, true);
+					if ($end !== '' && preg_match('/^(\d{4})-\d{2}-\d{2}$/', $end, $end_match)) {
+						$schedule_year = max($schedule_year, (int) $end_match[1]);
+					}
+					// Stale year-roll: entire schedule ends before pa_program-year (cross-year runs are OK).
+					if ($schedule_year < (int) $program_year) {
+						$missing[] = '_schedule_start_year_before_program_year';
+					}
+				}
+			}
+		}
+
 		return [
 			'is_healthy' => empty($missing),
 			'missing'    => $missing,
@@ -366,13 +399,7 @@ class InterSoccer_Program_Manager {
 				$processed   = 0;
 
 				if ($action === 'refresh_attrs') {
-					foreach ($product_ids as $pid) {
-						$result = self::process_bulk_item('refresh_attrs', $pid);
-						if (($result['outcome'] ?? '') === 'processed') {
-							$processed++;
-						}
-					}
-					echo '<div class="notice notice-success is-dismissible"><p>' . sprintf(esc_html__('%d products processed — variation attributes refreshed.', 'intersoccer-product-variations'), $processed) . '</p></div>';
+					echo '<div class="notice notice-warning is-dismissible"><p>' . esc_html__('Refresh Attributes runs from Advanced tools.', 'intersoccer-product-variations') . '</p></div>';
 				} elseif ($action === 'scaffold_variations') {
 					foreach ($product_ids as $pid) {
 						$result = self::process_bulk_item('scaffold_variations', $pid);
@@ -643,13 +670,125 @@ class InterSoccer_Program_Manager {
 	// Detail view
 	// =========================================================================
 
-	private static function render_detail_view($product_id) {
-		// Handle recalc form submission before rendering
-		if (isset($_POST['intersoccer_recalc_end_dates']) && check_admin_referer('intersoccer_recalc_nonce')) {
-			intersoccer_run_course_end_date_update_callback();
-			echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__('Course end dates recalculated successfully.', 'intersoccer-product-variations') . '</p></div>';
+	/**
+	 * Read-only course schedule for one variation in the Program Manager detail table.
+	 *
+	 * Reads stored variation meta only. Start is `_course_start_date`, end is `_end_date`,
+	 * and sessions are `_course_total_weeks`. This does not call
+	 * InterSoccer_Course::calculate_end_date() or preview_end_date(): calculate_end_date()
+	 * writes `_end_date`, and a detail view must not write on render.
+	 *
+	 * Dates are shown as Swiss DD/MM/YYYY via intersoccer_admin_format_date().
+	 * A blank start, a blank end, and missing sessions (empty or 0) are "Not set".
+	 * A stored date that does not parse is returned unchanged so the screen can show
+	 * it escaped, instead of failing.
+	 *
+	 * @param int $variation_id Variation ID.
+	 * @return array{start:string,end:string,sessions:string} Display text, not yet escaped.
+	 */
+	public static function course_variation_schedule_display($variation_id) {
+		$variation_id = (int) $variation_id;
+
+		return [
+			'start'    => self::format_course_schedule_date_for_display(get_post_meta($variation_id, '_course_start_date', true)),
+			'end'      => self::format_course_schedule_date_for_display(get_post_meta($variation_id, '_end_date', true)),
+			'sessions' => self::format_course_sessions_for_display(get_post_meta($variation_id, '_course_total_weeks', true)),
+		];
+	}
+
+	/**
+	 * Column headings for the read-only course schedule cells.
+	 *
+	 * @return string
+	 */
+	public static function render_course_schedule_column_headers() {
+		$labels = [
+			__('Start', 'intersoccer-product-variations'),
+			__('End', 'intersoccer-product-variations'),
+			__('Total Sessions', 'intersoccer-product-variations'),
+		];
+		$html = '';
+		foreach ($labels as $label) {
+			$html .= "\n\t\t\t\t\t\t\t<th>" . esc_html($label) . '</th>';
 		}
 
+		return $html;
+	}
+
+	/**
+	 * Read-only Start, End, and Total Sessions cells for one course variation.
+	 *
+	 * @param int $variation_id Variation ID.
+	 * @return string Escaped HTML.
+	 */
+	public static function render_course_variation_schedule_cells($variation_id) {
+		$display = self::course_variation_schedule_display($variation_id);
+		$cells   = [
+			'intersoccer-pm-course-start'    => $display['start'],
+			'intersoccer-pm-course-end'      => $display['end'],
+			'intersoccer-pm-course-sessions' => $display['sessions'],
+		];
+		$html = '';
+		foreach ($cells as $class => $text) {
+			$html .= "\n\t\t\t\t\t\t\t<td class=\"" . esc_attr($class) . '">' . esc_html($text) . '</td>';
+		}
+
+		return $html;
+	}
+
+	/**
+	 * @param mixed $value Stored date meta.
+	 * @return string
+	 */
+	private static function format_course_schedule_date_for_display($value) {
+		if (!is_string($value) && !is_numeric($value)) {
+			return __('Not set', 'intersoccer-product-variations');
+		}
+
+		$raw = trim((string) $value);
+		if ($raw === '') {
+			return __('Not set', 'intersoccer-product-variations');
+		}
+
+		if (function_exists('intersoccer_admin_format_date')) {
+			$formatted = intersoccer_admin_format_date($raw);
+			if (is_string($formatted) && $formatted !== '') {
+				return $formatted;
+			}
+		}
+
+		return $raw;
+	}
+
+	/**
+	 * @param mixed $value Stored `_course_total_weeks`.
+	 * @return string
+	 */
+	private static function format_course_sessions_for_display($value) {
+		if (is_int($value) || is_float($value)) {
+			$value = (string) $value;
+		}
+		if (!is_string($value)) {
+			return __('Not set', 'intersoccer-product-variations');
+		}
+
+		$raw = trim($value);
+		if ($raw === '' || $raw === '0') {
+			return __('Not set', 'intersoccer-product-variations');
+		}
+		if (preg_match('/^[0-9]+$/', $raw)) {
+			$sessions = (int) $raw;
+			if ($sessions <= 0) {
+				return __('Not set', 'intersoccer-product-variations');
+			}
+
+			return (string) $sessions;
+		}
+
+		return $raw;
+	}
+
+	private static function render_detail_view($product_id) {
 		$product = wc_get_product($product_id);
 		if (!$product || !$product->is_type('variable')) {
 			echo '<div class="wrap"><div class="notice notice-error"><p>' . esc_html__('Invalid or non-variable product.', 'intersoccer-product-variations') . '</p></div></div>';
@@ -847,10 +986,27 @@ class InterSoccer_Program_Manager {
 			<div class="intersoccer-pm-camp-schedule-tools" style="margin: 12px 0; padding: 12px; background: #f6f7f7; border: 1px solid #ddd; border-radius: 4px; max-width: 900px;">
 				<h3 style="margin-top:0;"><?php esc_html_e('Camp Schedule', 'intersoccer-product-variations'); ?></h3>
 				<p class="description"><?php esc_html_e('Store start/end dates and week index on each variation. Labels in Camp Terms stay for storefront display.', 'intersoccer-product-variations'); ?></p>
+				<?php
+				$missing_dates_count = 0;
+				if (function_exists('intersoccer_camp_variation_missing_dates_flag')) {
+					foreach ($product->get_children() as $missing_var_id) {
+						if (intersoccer_camp_variation_missing_dates_flag($missing_var_id) !== '') {
+							$missing_dates_count++;
+						}
+					}
+				}
+				if ($missing_dates_count > 0) :
+				?>
+				<div class="notice notice-warning inline" style="margin: 8px 0;">
+					<p style="margin:0;">
+						<?php esc_html_e('Camp variations marked Missing dates have no start or end date, and the camp term cannot be parsed. Fill in the dates.', 'intersoccer-product-variations'); ?>
+					</p>
+				</div>
+				<?php endif; ?>
 				<p>
 					<label>
 						<?php esc_html_e('Week 1 start', 'intersoccer-product-variations'); ?>
-						<input type="date" id="intersoccer-pm-week1-start" />
+						<input type="text" class="intersoccer-admin-date" id="intersoccer-pm-week1-start" placeholder="<?php echo esc_attr(function_exists('intersoccer_admin_date_placeholder') ? intersoccer_admin_date_placeholder() : 'DD/MM/YYYY'); ?>" autocomplete="off" />
 					</label>
 					&nbsp;
 					<label>
@@ -861,17 +1017,14 @@ class InterSoccer_Program_Manager {
 					<button type="button" class="button" id="intersoccer-pm-propose-weeks-btn" data-product-id="<?php echo esc_attr($product_id); ?>">
 						<?php esc_html_e('Propose remaining weeks', 'intersoccer-product-variations'); ?>
 					</button>
-					<button type="button" class="button" id="intersoccer-pm-apply-parsed-dates-btn" data-product-id="<?php echo esc_attr($product_id); ?>">
-						<?php esc_html_e('Apply parsed dates from camp-terms', 'intersoccer-product-variations'); ?>
-					</button>
 					<button type="button" class="button" id="intersoccer-pm-propose-times-btn" data-product-id="<?php echo esc_attr($product_id); ?>">
 						<?php esc_html_e('Propose times from age', 'intersoccer-product-variations'); ?>
 					</button>
-					<button type="button" class="button button-primary" id="intersoccer-pm-repair-facets-btn" data-product-id="<?php echo esc_attr($product_id); ?>">
-						<?php esc_html_e('Repair Venue / Camp Term on variations', 'intersoccer-product-variations'); ?>
-					</button>
 				</p>
-				<p class="description"><?php esc_html_e('Propose fills empty rows only (+7 days per week index). Apply parsed uses the deprecated camp-terms parser once to seed meta. Propose times fills empty pa_camp-times from age (Half Day → 1000-1230, Full Day → 1000-1700). Repair promotes Venue and Camp Term to variation attributes and backfills Camp Term from week meta (single-venue products also get Venue).', 'intersoccer-product-variations'); ?></p>
+				<p class="description"><?php esc_html_e('Propose fills empty rows only (+7 days per week index). Propose times fills empty pa_camp-times from age (Half Day → 1000-1230, Full Day → 1000-1700). Parsed dates, venue repair, and attribute refresh run from Advanced tools.', 'intersoccer-product-variations'); ?></p>
+				<?php if (function_exists('intersoccer_pv_advanced_tools_page_slug')) : ?>
+					<p><a href="<?php echo esc_url(admin_url('admin.php?page=' . intersoccer_pv_advanced_tools_page_slug() . '&tab=product-tools&product_id=' . (int) $product_id)); ?>"><?php esc_html_e('Open Advanced tools for this product', 'intersoccer-product-variations'); ?></a></p>
+				<?php endif; ?>
 				<span id="intersoccer-pm-schedule-tools-status"></span>
 			</div>
 			<?php endif; ?>
@@ -902,7 +1055,9 @@ class InterSoccer_Program_Manager {
 							<th><?php esc_html_e('Week', 'intersoccer-product-variations'); ?></th>
 							<th><?php esc_html_e('Start', 'intersoccer-product-variations'); ?></th>
 							<th><?php esc_html_e('End', 'intersoccer-product-variations'); ?></th>
-						<?php endif; ?>
+						<?php endif; if ($type === 'course') :
+							echo self::render_course_schedule_column_headers();
+						endif; ?>
 						<th><?php esc_html_e('Health', 'intersoccer-product-variations'); ?></th>
 						<th><?php esc_html_e('Issues', 'intersoccer-product-variations'); ?></th>
 					</tr>
@@ -1024,13 +1179,23 @@ class InterSoccer_Program_Manager {
 								<input type="number" min="1" max="52" class="intersoccer-pm-camp-week" data-variation-id="<?php echo esc_attr($var_id); ?>" value="<?php echo esc_attr($sched['week'] !== null ? $sched['week'] : ''); ?>" style="width: 60px;" />
 							</td>
 							<td>
-								<input type="date" class="intersoccer-pm-camp-start" data-variation-id="<?php echo esc_attr($var_id); ?>" value="<?php echo esc_attr($sched['start']); ?>" />
+								<input type="text" class="intersoccer-admin-date intersoccer-pm-camp-start" data-variation-id="<?php echo esc_attr($var_id); ?>" value="<?php echo esc_attr(function_exists('intersoccer_admin_format_date') ? intersoccer_admin_format_date($sched['start']) : $sched['start']); ?>" placeholder="<?php echo esc_attr(function_exists('intersoccer_admin_date_placeholder') ? intersoccer_admin_date_placeholder() : 'DD/MM/YYYY'); ?>" autocomplete="off" />
 							</td>
 							<td>
-								<input type="date" class="intersoccer-pm-camp-end" data-variation-id="<?php echo esc_attr($var_id); ?>" value="<?php echo esc_attr($sched['end']); ?>" />
+								<input type="text" class="intersoccer-admin-date intersoccer-pm-camp-end" data-variation-id="<?php echo esc_attr($var_id); ?>" value="<?php echo esc_attr(function_exists('intersoccer_admin_format_date') ? intersoccer_admin_format_date($sched['end']) : $sched['end']); ?>" placeholder="<?php echo esc_attr(function_exists('intersoccer_admin_date_placeholder') ? intersoccer_admin_date_placeholder() : 'DD/MM/YYYY'); ?>" autocomplete="off" />
 								<span class="intersoccer-pm-schedule-status"></span>
+								<?php
+								$missing_dates_flag = function_exists('intersoccer_camp_variation_missing_dates_flag')
+									? intersoccer_camp_variation_missing_dates_flag($var_id)
+									: '';
+								if ($missing_dates_flag !== '') :
+								?>
+									<span class="intersoccer-pm-missing-dates" style="display:inline-block;margin-left:6px;color:#b32d2e;font-weight:600;"><?php echo esc_html($missing_dates_flag); ?></span>
+								<?php endif; ?>
 							</td>
-						<?php endif; ?>
+						<?php endif; if ($type === 'course') :
+							echo self::render_course_variation_schedule_cells((int) $var_id);
+						endif; ?>
 						<td>
 							<?php if ($var_result['is_healthy']) : ?>
 								<span style="color:green;">&#10003; <?php esc_html_e('Healthy', 'intersoccer-product-variations'); ?></span>
@@ -1044,48 +1209,12 @@ class InterSoccer_Program_Manager {
 				</tbody>
 			</table>
 
-			<?php // --- Variation Health Tools (merged from standalone Variation Health page) --- ?>
-			<?php
-			$unhealthy_ids = [];
-			foreach ($completeness['variations_issues'] as $vid => $issues) {
-				$unhealthy_ids[] = (int) $vid;
-			}
-			?>
-
-			<?php if (!empty($unhealthy_ids)) : ?>
-			<div style="margin: 20px 0; padding: 15px; background: #fff; border: 1px solid #ddd; border-radius: 4px;">
-				<h3><?php esc_html_e('Variation Health Tools', 'intersoccer-product-variations'); ?></h3>
-				<p class="description"><?php esc_html_e('Refresh attributes on unhealthy variations to apply default values for missing fields.', 'intersoccer-product-variations'); ?></p>
-				<p>
-					<button type="button" class="button button-primary" id="intersoccer-pm-refresh-attrs-btn"
-						data-variation-ids="<?php echo esc_attr(wp_json_encode($unhealthy_ids)); ?>">
-						<?php printf(esc_html__('Refresh Attributes (%d unhealthy)', 'intersoccer-product-variations'), count($unhealthy_ids)); ?>
-					</button>
-				</p>
-			</div>
-			<?php endif; ?>
-
-			<?php if ($type === 'course') : ?>
-			<div style="margin: 20px 0; padding: 15px; background: #fff; border: 1px solid #ddd; border-radius: 4px;">
-				<h3><?php esc_html_e('Course Tools', 'intersoccer-product-variations'); ?></h3>
-
-				<form method="post" action="" style="margin-bottom: 12px;">
-					<?php wp_nonce_field('intersoccer_recalc_nonce'); ?>
-					<p class="description"><?php esc_html_e('Recalculate end dates for all course variations based on start date, sessions, and holidays.', 'intersoccer-product-variations'); ?></p>
-					<input type="submit" name="intersoccer_recalc_end_dates" class="button" value="<?php esc_attr_e('Recalculate Course End Dates', 'intersoccer-product-variations'); ?>" />
-				</form>
-
-				<?php if (function_exists('intersoccer_course_holiday_fix_has_run') && !intersoccer_course_holiday_fix_has_run()) : ?>
-				<div style="margin-top: 12px; padding-top: 12px; border-top: 1px solid #eee;">
-					<p><strong><?php esc_html_e('Course Holiday Fix (One-time)', 'intersoccer-product-variations'); ?></strong></p>
-					<p class="description"><?php esc_html_e('Fix existing courses that were created with inflated session counts to work around the old holiday calculation bug.', 'intersoccer-product-variations'); ?></p>
-					<button type="button" class="button button-secondary" id="intersoccer-pm-course-holiday-fix-btn">
-						<?php esc_html_e('Run Course Holiday Fix', 'intersoccer-product-variations'); ?>
-					</button>
-					<div id="intersoccer-pm-holiday-fix-result" style="margin-top: 10px; display: none;"></div>
-				</div>
-				<?php endif; ?>
-			</div>
+			<?php if ($type === 'course' && function_exists('intersoccer_pv_advanced_tools_page_slug')) : ?>
+			<p class="description">
+				<a href="<?php echo esc_url(admin_url('admin.php?page=' . intersoccer_pv_advanced_tools_page_slug() . '&tab=product-tools&product_id=' . (int) $product_id)); ?>">
+					<?php esc_html_e('Course end dates run from Advanced tools.', 'intersoccer-product-variations'); ?>
+				</a>
+			</p>
 			<?php endif; ?>
 
 		</div>
@@ -1186,8 +1315,8 @@ class InterSoccer_Program_Manager {
 						</tr>
 						<?php endforeach; endforeach; ?>
 						<tr class="intersoccer-pm-attr-row intersoccer-pm-course-meta-row" data-types="course" style="display:none;">
-							<th><label for="pm-course-start-date"><?php esc_html_e('Course start date', 'intersoccer-product-variations'); ?></label></th>
-							<td><input type="date" id="pm-course-start-date" /></td>
+							<th><label for="pm-course-start-date"><?php esc_html_e('Course start date (DD/MM/YYYY)', 'intersoccer-product-variations'); ?></label></th>
+							<td><input type="text" class="intersoccer-admin-date" id="pm-course-start-date" placeholder="<?php echo esc_attr(function_exists('intersoccer_admin_date_placeholder') ? intersoccer_admin_date_placeholder() : 'DD/MM/YYYY'); ?>" autocomplete="off" /></td>
 						</tr>
 						<tr class="intersoccer-pm-attr-row intersoccer-pm-course-meta-row" data-types="course" style="display:none;">
 							<th><label for="pm-course-total-weeks"><?php esc_html_e('Total weeks / sessions', 'intersoccer-product-variations'); ?></label></th>
@@ -1196,8 +1325,8 @@ class InterSoccer_Program_Manager {
 						<tr class="intersoccer-pm-attr-row intersoccer-pm-course-meta-row" data-types="course" style="display:none;">
 							<th><label for="pm-course-holiday-dates"><?php esc_html_e('Holiday dates', 'intersoccer-product-variations'); ?></label></th>
 							<td>
-								<textarea id="pm-course-holiday-dates" rows="3" class="large-text" placeholder="<?php esc_attr_e('One Y-m-d per line, e.g. 2026-12-25', 'intersoccer-product-variations'); ?>"></textarea>
-								<p class="description"><?php esc_html_e('Applied to each variation as _course_holiday_dates before generation.', 'intersoccer-product-variations'); ?></p>
+								<textarea id="pm-course-holiday-dates" rows="3" class="large-text" placeholder="<?php esc_attr_e('One date per line, e.g. 25/12/2026', 'intersoccer-product-variations'); ?>"></textarea>
+								<p class="description"><?php esc_html_e('Use DD/MM/YYYY (for example 06/03/2027 for 6 March). Applied to each variation as _course_holiday_dates before generation.', 'intersoccer-product-variations'); ?></p>
 							</td>
 						</tr>
 						<tr class="intersoccer-pm-attr-row" data-types="camp,course,birthday,tournament" style="display:none;">
@@ -1373,7 +1502,7 @@ class InterSoccer_Program_Manager {
 		<div class="wrap intersoccer-pm-duplicate">
 			<h1><?php esc_html_e('Duplicate Program', 'intersoccer-product-variations'); ?></h1>
 			<p><a href="<?php echo esc_url($list_url); ?>">&larr; <?php esc_html_e('Back to Program List', 'intersoccer-product-variations'); ?></a></p>
-			<p class="description"><?php esc_html_e('Creates a Draft clone. Set program year for catalogue roll-over; seasons stay evergreen (Autumn/Winter/Spring/Summer). Update dates, terms, and prices after duplicating, then Sync WPML.', 'intersoccer-product-variations'); ?></p>
+			<p class="description"><?php esc_html_e('Creates a Draft clone. Set program year for catalogue roll-over; seasons stay evergreen (Autumn, Winter, Spring, Summer, Winter Courses, Spring/Summer Courses, Easter Camps, or Winter Camps). Update dates, terms, and prices after duplicating, then Sync WPML.', 'intersoccer-product-variations'); ?></p>
 
 			<table class="form-table">
 				<tr>
@@ -2037,6 +2166,23 @@ class InterSoccer_Program_Manager {
 			wp_send_json_error(['message' => __('Invalid variation.', 'intersoccer-product-variations')]);
 		}
 
+		if (function_exists('intersoccer_admin_parse_date_result')) {
+			$start_parsed = intersoccer_admin_parse_date_result($start);
+			$end_parsed   = intersoccer_admin_parse_date_result($end);
+			if ($start_parsed['invalid'] || $end_parsed['invalid']) {
+				$bad = $start_parsed['invalid'] ? $start_parsed['input'] : $end_parsed['input'];
+				wp_send_json_error([
+					'message' => sprintf(
+						/* translators: %s is the date the admin typed. */
+						__('"%s" is not a valid day/month/year date. Use DD/MM/YYYY (for example 06/03/2027 for 6 March). The dates were not changed.', 'intersoccer-product-variations'),
+						$bad
+					),
+				]);
+			}
+			$start = $start_parsed['ymd'];
+			$end   = $end_parsed['ymd'];
+		}
+
 		intersoccer_update_camp_schedule($variation_id, $start, $end, $week > 0 ? $week : null, true);
 		wc_delete_product_transients($variation->get_parent_id());
 
@@ -2061,6 +2207,20 @@ class InterSoccer_Program_Manager {
 		$product = wc_get_product($product_id);
 		if (!$product || !$product->is_type('variable') || !function_exists('intersoccer_camp_schedule_propose_from_week1')) {
 			wp_send_json_error(['message' => __('Invalid product.', 'intersoccer-product-variations')]);
+		}
+
+		if (function_exists('intersoccer_admin_parse_date_result')) {
+			$week1_parsed = intersoccer_admin_parse_date_result($week1_start);
+			if ($week1_parsed['empty'] || $week1_parsed['invalid']) {
+				wp_send_json_error([
+					'message' => sprintf(
+						/* translators: %s is the date the admin typed. */
+						__('Week 1 start "%s" is not a valid day/month/year date. Use DD/MM/YYYY (for example 06/03/2027 for 6 March).', 'intersoccer-product-variations'),
+						$week1_parsed['input'] !== '' ? $week1_parsed['input'] : $week1_start
+					),
+				]);
+			}
+			$week1_start = $week1_parsed['ymd'];
 		}
 
 		$updated = 0;
@@ -2099,29 +2259,11 @@ class InterSoccer_Program_Manager {
 	}
 
 	public static function ajax_apply_parsed_camp_dates() {
-		check_ajax_referer(self::NONCE_ACTION, 'nonce');
-
-		if (!current_user_can(self::CAPABILITY)) {
-			wp_send_json_error(['message' => __('Permission denied.', 'intersoccer-product-variations')]);
+		if (function_exists('intersoccer_pv_repair_reject_legacy_ajax')) {
+			intersoccer_pv_repair_reject_legacy_ajax();
+			return;
 		}
-
-		$product_id = isset($_POST['product_id']) ? absint($_POST['product_id']) : 0;
-		$force      = !empty($_POST['force']);
-
-		if (!function_exists('intersoccer_migrate_camp_dates_for_product')) {
-			require_once INTERSOCCER_PRODUCT_VARIATIONS_PLUGIN_DIR . 'includes/woocommerce/camp-schedule-migrate.php';
-		}
-
-		$result = intersoccer_migrate_camp_dates_for_product($product_id, [
-			'force'   => $force,
-			'dry_run' => false,
-		]);
-
-		if (is_wp_error($result)) {
-			wp_send_json_error(['message' => $result->get_error_message()]);
-		}
-
-		wp_send_json_success($result);
+		wp_send_json_error(['message' => __('This repair runs only from Advanced tools.', 'intersoccer-product-variations')], 403);
 	}
 
 	/**
@@ -2217,28 +2359,11 @@ class InterSoccer_Program_Manager {
 	 * AJAX: promote Venue/Camp Term to variation attrs and backfill empty values.
 	 */
 	public static function ajax_repair_camp_facets() {
-		check_ajax_referer(self::NONCE_ACTION, 'nonce');
-
-		if (!current_user_can(self::CAPABILITY)) {
-			wp_send_json_error(['message' => __('Permission denied.', 'intersoccer-product-variations')]);
+		if (function_exists('intersoccer_pv_repair_reject_legacy_ajax')) {
+			intersoccer_pv_repair_reject_legacy_ajax();
+			return;
 		}
-
-		$product_id = isset($_POST['product_id']) ? absint($_POST['product_id']) : 0;
-		$result = self::repair_camp_variation_facets($product_id);
-		if (empty($result['promoted'])) {
-			wp_send_json_error(['message' => __('Not a camp variable product.', 'intersoccer-product-variations')]);
-		}
-
-		wp_send_json_success([
-			'result' => $result,
-			'completeness' => self::get_product_completeness($product_id),
-			'message' => sprintf(
-				/* translators: 1: updated variations, 2: venue rows still needing manual venue */
-				__('Camp facets repaired: %1$d variations updated. %2$d still need a venue (multi-venue products).', 'intersoccer-product-variations'),
-				(int) $result['updated'],
-				(int) $result['venue_needs_manual']
-			),
-		]);
+		wp_send_json_error(['message' => __('This repair runs only from Advanced tools.', 'intersoccer-product-variations')], 403);
 	}
 
 	/**
@@ -2292,6 +2417,12 @@ class InterSoccer_Program_Manager {
 		$product_id = isset($_POST['product_id']) ? absint($_POST['product_id']) : 0;
 		$opts       = [];
 
+		if ($action === 'refresh_attrs') {
+			wp_send_json_error([
+				'message' => __('Refresh Attributes runs from Advanced tools.', 'intersoccer-product-variations'),
+			]);
+		}
+
 		if ($action === 'duplicate_to_year') {
 			$target_year   = isset($_POST['pm_target_year']) ? sanitize_text_field(wp_unslash($_POST['pm_target_year'])) : '';
 			$target_custom = isset($_POST['pm_target_year_custom']) ? sanitize_text_field(wp_unslash($_POST['pm_target_year_custom'])) : '';
@@ -2324,7 +2455,7 @@ class InterSoccer_Program_Manager {
 	/**
 	 * Process a single Program Manager list bulk action against one product.
 	 *
-	 * @param string $action     refresh_attrs|scaffold_variations|duplicate_to_year|sync_wpml_languages
+	 * @param string $action     scaffold_variations|duplicate_to_year|sync_wpml_languages
 	 * @param int    $product_id Product ID.
 	 * @param array  $opts       Optional. year/season for duplicate_to_year.
 	 * @return array{ok:bool,outcome:string,product_id:int,product_name:string,message:string,new_product_id:?int,wpml:?array}
@@ -2348,7 +2479,7 @@ class InterSoccer_Program_Manager {
 			'wpml'           => null,
 		];
 
-		$allowed = ['refresh_attrs', 'scaffold_variations', 'duplicate_to_year', 'sync_wpml_languages'];
+		$allowed = ['scaffold_variations', 'duplicate_to_year', 'sync_wpml_languages'];
 		if (!in_array($action, $allowed, true)) {
 			return array_merge($base, [
 				'ok'      => false,
@@ -2366,34 +2497,6 @@ class InterSoccer_Program_Manager {
 					__('Skipped #%d (not a variable product).', 'intersoccer-product-variations'),
 					$product_id
 				),
-			]);
-		}
-
-		if ($action === 'refresh_attrs') {
-			$type = class_exists('InterSoccer_Product_Types')
-				? InterSoccer_Product_Types::get_product_type($product_id)
-				: '';
-			if ($type === 'camp') {
-				self::repair_camp_variation_facets($product_id);
-			} else {
-				foreach ($product->get_children() as $var_id) {
-					$variation = wc_get_product($var_id);
-					if (!$variation) {
-						continue;
-					}
-					$parent_attrs = $product->get_attributes();
-					$var_attrs    = [];
-					foreach ($parent_attrs as $attr) {
-						if ($attr->get_variation()) {
-							$var_attrs[$attr->get_name()] = '';
-						}
-					}
-					$variation->set_attributes($var_attrs);
-					$variation->save();
-				}
-			}
-			return array_merge($base, [
-				'message' => __('Variation attributes refreshed.', 'intersoccer-product-variations'),
 			]);
 		}
 
@@ -2488,7 +2591,10 @@ class InterSoccer_Program_Manager {
 				'variations_missing'     => $new_variations_count === 0,
 				'message'                => sprintf(
 					/* translators: 1: source product ID, 2: new product ID, 3: year */
-					__('Duplicated #%1$d → #%2$d (year %3$s).', 'intersoccer-product-variations'),
+					__(
+						'Duplicated #%1$d → #%2$d (year %3$s). Prices were copied from the source. Camp and course start and end dates were shifted forward 52 weeks (364 days) so weekdays stay the same. Holiday dates are left empty for the office; review camp/course dates for the new year. FR/DE translations were not created — run Sync all languages (WPML) before publishing.',
+						'intersoccer-product-variations'
+					),
 					$product_id,
 					(int) $new_id,
 					$target_year
@@ -2689,9 +2795,18 @@ class InterSoccer_Program_Manager {
 	}
 
 	/**
-	 * Duplicate a variable program as a Draft (structure + late-pickup flags; optional year/season).
+	 * Duplicate a variable program as a Draft (structure, prices, schedule meta; optional year/season).
 	 *
-	 * Does not copy prices or camp/course schedule dates. Does not create WPML translations.
+	 * Copies variation regular/sale/active prices (including sale schedule when still valid),
+	 * camp/course schedule meta (see intersoccer_pm_duplicate_variation_meta_keys()), and
+	 * late-pickup flags. When a program year is set, start and end dates
+	 * move forward 364 days (52 weeks) so weekdays stay the same, and course
+	 * holiday dates are left empty for the office. Ordinary duplicate with no
+	 * year copies those dates, including holidays, unchanged. Resolves the source to the WPML
+	 * default-language product when WPML is active.
+	 *
+	 * Does not copy stock quantity, legacy `_camp_times`, variation attribute term assignments
+	 * beyond cloned attribute slugs, or WPML translations — run Sync all languages after duplicate.
 	 * Never creates year-qualified season terms (e.g. "Autumn 2027").
 	 *
 	 * @param int    $source_id Source product ID.
@@ -2711,6 +2826,14 @@ class InterSoccer_Program_Manager {
 		]);
 
 		$source_id  = absint($source_id);
+		$default_lang = apply_filters('wpml_default_language', null);
+		$source_id    = (int) apply_filters('wpml_object_id', $source_id, 'product', true, $default_lang);
+		if ($source_id <= 0) {
+			return new WP_Error(
+				'missing_args',
+				__('Source ID and name are required.', 'intersoccer-product-variations')
+			);
+		}
 		$new_name   = sanitize_text_field((string) $new_name);
 		$new_season = sanitize_text_field((string) $opts['season']);
 		$new_year   = self::normalize_program_year($opts['year']);
@@ -2768,7 +2891,7 @@ class InterSoccer_Program_Manager {
 			if (!$season_term || is_wp_error($season_term)) {
 				return new WP_Error(
 					'invalid_season',
-					__('Season term not found. Use an evergreen season (Autumn, Winter, Spring, Summer).', 'intersoccer-product-variations')
+					__('Season term not found. Use an evergreen season (Autumn, Winter, Spring, Summer, Winter Courses, Spring/Summer Courses, Easter Camps, or Winter Camps).', 'intersoccer-product-variations')
 				);
 			}
 		}
@@ -2822,21 +2945,12 @@ class InterSoccer_Program_Manager {
 			$new_var->set_parent_id($new_id);
 			$new_var->set_attributes($source_var->get_attributes());
 			$new_var->set_status('publish');
+			self::copy_variation_prices_from_source($new_var, $source_var);
+			// Stock quantity is intentionally not copied — remaining places must not roll to a new season.
 			$new_var_id = $new_var->save();
 
 			if ($new_var_id) {
-				$late_pickup = get_post_meta($source_var_id, '_intersoccer_enable_late_pickup', true);
-				if ($late_pickup) {
-					update_post_meta($new_var_id, '_intersoccer_enable_late_pickup', $late_pickup);
-				}
-				$camp_days = get_post_meta($source_var_id, '_intersoccer_camp_days_available', true);
-				if ($camp_days) {
-					update_post_meta($new_var_id, '_intersoccer_camp_days_available', $camp_days);
-				}
-				$lp_days = get_post_meta($source_var_id, '_intersoccer_late_pickup_days_available', true);
-				if ($lp_days) {
-					update_post_meta($new_var_id, '_intersoccer_late_pickup_days_available', $lp_days);
-				}
+				self::copy_variation_booking_meta_from_source($new_var_id, $source_var_id, $type, $new_year !== '');
 			}
 		}
 
@@ -3049,10 +3163,11 @@ class InterSoccer_Program_Manager {
 			return $label !== '' ? $label : $key;
 		}
 		$meta_labels = [
-			'_regular_price'   => __('Regular price', 'intersoccer-product-variations'),
-			'_camp_start_date' => __('Camp start date', 'intersoccer-product-variations'),
-			'_camp_end_date'   => __('Camp end date', 'intersoccer-product-variations'),
-			'_camp_week_index' => __('Camp week', 'intersoccer-product-variations'),
+			'_regular_price'                              => __('Regular price', 'intersoccer-product-variations'),
+			'_camp_start_date'                            => __('Camp start date', 'intersoccer-product-variations'),
+			'_camp_end_date'                              => __('Camp end date', 'intersoccer-product-variations'),
+			'_camp_week_index'                            => __('Camp week', 'intersoccer-product-variations'),
+			'_schedule_start_year_before_program_year'    => __('Start date is before the program year (review dates)', 'intersoccer-product-variations'),
 		];
 		return $meta_labels[$key] ?? $key;
 	}
@@ -3237,7 +3352,7 @@ class InterSoccer_Program_Manager {
 	 * @param string[] $extra_slugs
 	 * @return bool True when parent attribute is marked is_variation after save.
 	 */
-	private static function ensure_parent_taxonomy_variation_attribute($product_id, $taxonomy, $extra_slugs = []) {
+	private static function ensure_parent_taxonomy_variation_attribute($product_id, $taxonomy, $extra_slugs = [], $dry_run = false) {
 		$product = wc_get_product($product_id);
 		if (!$product || !taxonomy_exists($taxonomy)) {
 			return false;
@@ -3251,6 +3366,10 @@ class InterSoccer_Program_Manager {
 		$merged = array_values(array_unique(array_merge($current, $extra_slugs)));
 		if (empty($merged)) {
 			return false;
+		}
+
+		if ($dry_run) {
+			return true;
 		}
 
 		wp_set_object_terms($product_id, $merged, $taxonomy);
@@ -3323,6 +3442,91 @@ class InterSoccer_Program_Manager {
 	}
 
 	/**
+	 * Whether a parent taxonomy attribute is used for variations.
+	 *
+	 * @param object $product  Product.
+	 * @param string $taxonomy Taxonomy.
+	 * @return bool
+	 */
+	private static function parent_taxonomy_is_variation($product, $taxonomy) {
+		$attributes = method_exists($product, 'get_attributes') ? $product->get_attributes() : [];
+		if (!is_array($attributes) || !isset($attributes[$taxonomy])) {
+			$product_id = method_exists($product, 'get_id') ? (int) $product->get_id() : 0;
+			$raw = get_post_meta($product_id, '_product_attributes', true);
+			if (is_array($raw) && isset($raw[$taxonomy]) && is_array($raw[$taxonomy])) {
+				return !empty($raw[$taxonomy]['is_variation']);
+			}
+			return false;
+		}
+		$attr = $attributes[$taxonomy];
+		if (is_object($attr) && method_exists($attr, 'get_variation')) {
+			return (bool) $attr->get_variation();
+		}
+		if (is_array($attr) && array_key_exists('is_variation', $attr)) {
+			return !empty($attr['is_variation']);
+		}
+		return false;
+	}
+
+	/**
+	 * Current parent taxonomy variation flag and term slugs.
+	 *
+	 * @param int    $product_id Product ID.
+	 * @param string $taxonomy   Taxonomy.
+	 * @return array{is_variation:bool,slugs:string[]}|null
+	 */
+	public static function parent_taxonomy_attribute_snapshot($product_id, $taxonomy) {
+		$product = function_exists('wc_get_product') ? wc_get_product((int) $product_id) : null;
+		if (!$product) {
+			return null;
+		}
+		$terms = function_exists('wc_get_product_terms')
+			? wc_get_product_terms((int) $product_id, $taxonomy, ['fields' => 'slugs'])
+			: [];
+		if (is_wp_error($terms) || !is_array($terms)) {
+			$terms = [];
+		}
+		$slugs = array_values(array_unique(array_filter(array_map('strval', $terms))));
+		sort($slugs);
+		return [
+			'is_variation' => self::parent_taxonomy_is_variation($product, $taxonomy),
+			'slugs' => $slugs,
+		];
+	}
+
+	/**
+	 * Parent promotion that venue repair would write, or null when nothing changes.
+	 *
+	 * @param int      $product_id Product ID.
+	 * @param string   $taxonomy   Taxonomy.
+	 * @param string[] $extra_slugs Extra slugs to merge.
+	 * @return array{before:array,after:array}|null
+	 */
+	public static function parent_taxonomy_repair_plan($product_id, $taxonomy, $extra_slugs = []) {
+		if (!function_exists('taxonomy_exists') || !taxonomy_exists($taxonomy)) {
+			return null;
+		}
+		$before = self::parent_taxonomy_attribute_snapshot($product_id, $taxonomy);
+		if ($before === null) {
+			return null;
+		}
+		$extra = array_values(array_unique(array_filter(array_map('strval', (array) $extra_slugs))));
+		$merged = array_values(array_unique(array_merge($before['slugs'], $extra)));
+		sort($merged);
+		if ($merged === []) {
+			return null;
+		}
+		$after = [
+			'is_variation' => true,
+			'slugs' => $merged,
+		];
+		if ($before == $after) {
+			return null;
+		}
+		return ['before' => $before, 'after' => $after];
+	}
+
+	/**
 	 * Promote Venue/Camp Term to variation attrs and backfill empty variation values.
 	 *
 	 * Camp Times are left to propose/refresh helpers. Venue is only auto-filled when
@@ -3331,13 +3535,15 @@ class InterSoccer_Program_Manager {
 	 * @param int $product_id
 	 * @return array{promoted:bool,updated:int,skipped:int,venue_needs_manual:int}
 	 */
-	public static function repair_camp_variation_facets($product_id) {
+	public static function repair_camp_variation_facets($product_id, $dry_run = false) {
 		$product_id = absint($product_id);
+		$dry_run = (bool) $dry_run;
 		$result = [
 			'promoted' => false,
 			'updated' => 0,
 			'skipped' => 0,
 			'venue_needs_manual' => 0,
+			'changes' => [],
 		];
 
 		$product = wc_get_product($product_id);
@@ -3365,9 +3571,24 @@ class InterSoccer_Program_Manager {
 			$terms = [];
 		}
 
-		$venue_ok = self::ensure_parent_taxonomy_variation_attribute($product_id, 'pa_intersoccer-venues', $venues);
-		$terms_ok = self::ensure_parent_taxonomy_variation_attribute($product_id, 'pa_camp-terms', $terms);
-		$times_ok = self::ensure_parent_taxonomy_variation_attribute($product_id, 'pa_camp-times', []);
+		foreach ([
+			'pa_intersoccer-venues' => $venues,
+			'pa_camp-terms' => $terms,
+			'pa_camp-times' => [],
+		] as $taxonomy => $extra_slugs) {
+			$plan = self::parent_taxonomy_repair_plan($product_id, $taxonomy, $extra_slugs);
+			if (is_array($plan)) {
+				$result['changes'][] = [
+					'id' => 'parent-attr:' . $product_id . ':' . $taxonomy,
+					'before' => $plan['before'],
+					'after' => $plan['after'],
+				];
+			}
+		}
+
+		$venue_ok = self::ensure_parent_taxonomy_variation_attribute($product_id, 'pa_intersoccer-venues', $venues, $dry_run);
+		$terms_ok = self::ensure_parent_taxonomy_variation_attribute($product_id, 'pa_camp-terms', $terms, $dry_run);
+		$times_ok = self::ensure_parent_taxonomy_variation_attribute($product_id, 'pa_camp-times', [], $dry_run);
 		$result['promoted'] = ($venue_ok || $venues === []) && ($terms_ok || $terms === []) && $times_ok !== false;
 		$result['parent_flags'] = [
 			'pa_intersoccer-venues' => $venue_ok,
@@ -3382,8 +3603,13 @@ class InterSoccer_Program_Manager {
 
 		foreach ($product->get_children() as $var_id) {
 			$variation = wc_get_product($var_id);
-			if (!$variation || !($variation instanceof WC_Product_Variation)) {
+			if (!is_object($variation) || !method_exists($variation, 'get_attributes') || !method_exists($variation, 'set_attributes')) {
 				continue;
+			}
+			if (class_exists('WC_Product_Variation', false) && !($variation instanceof WC_Product_Variation)) {
+				if (!method_exists($variation, 'is_type') || !$variation->is_type('variation')) {
+					continue;
+				}
 			}
 
 			$attrs = $variation->get_attributes();
@@ -3391,6 +3617,8 @@ class InterSoccer_Program_Manager {
 
 			$venue = isset($attrs['pa_intersoccer-venues']) ? (string) $attrs['pa_intersoccer-venues'] : '';
 			$term  = isset($attrs['pa_camp-terms']) ? (string) $attrs['pa_camp-terms'] : '';
+			$old_venue = $venue;
+			$old_term = $term;
 
 			// Prefer stored meta when WC attribute object is empty (avoids wiping on save).
 			if ($venue === '') {
@@ -3427,19 +3655,81 @@ class InterSoccer_Program_Manager {
 			}
 
 			if ($changed) {
+				$before_row = [
+					'attributes' => [
+						'pa_intersoccer-venues' => $old_venue,
+						'pa_camp-terms' => $old_term,
+					],
+				];
+				$after_row = [
+					'attributes' => [
+						'pa_intersoccer-venues' => (string) ($attrs['pa_intersoccer-venues'] ?? ''),
+						'pa_camp-terms' => (string) ($attrs['pa_camp-terms'] ?? ''),
+					],
+				];
+				if (function_exists('intersoccer_pv_facet_side_effect_plan')) {
+					$side = intersoccer_pv_facet_side_effect_plan((int) $var_id, [
+						'pa_camp-terms' => (string) ($attrs['pa_camp-terms'] ?? ''),
+						'pa_intersoccer-venues' => (string) ($attrs['pa_intersoccer-venues'] ?? ''),
+					]);
+					$before_row = array_merge($before_row, $side['before']);
+					$after_row = array_merge($after_row, $side['after']);
+					foreach ((array) ($side['needs_manual'] ?? []) as $manual) {
+						$tid = (int) ($manual['tid'] ?? 0);
+						$taxonomy = (string) ($manual['taxonomy'] ?? '');
+						if ($tid <= 0 || $taxonomy === '') {
+							continue;
+						}
+						$current = (string) ($manual['current'] ?? '');
+						$result['changes'][] = [
+							'id' => 'manual:twin:' . $tid . ':' . $taxonomy,
+							'needs_manual' => true,
+							'before' => ['attributes' => [$taxonomy => $current]],
+							'after' => ['attributes' => [$taxonomy => $current], 'needs_manual' => '1'],
+						];
+						$result['venue_needs_manual']++;
+					}
+				}
+				$result['changes'][] = [
+					'id' => 'attrs:' . (int) $var_id,
+					'before' => $before_row,
+					'after' => $after_row,
+				];
+				if ($dry_run) {
+					$result['updated']++;
+					continue;
+				}
 				$variation->set_attributes($attrs);
 				$variation->save();
 				// Persist taxonomy attrs as post meta — WC may ignore keys not yet marked for variations.
 				if (!empty($attrs['pa_camp-terms'])) {
 					update_post_meta($var_id, 'attribute_pa_camp-terms', $attrs['pa_camp-terms']);
-					wp_set_object_terms($var_id, $attrs['pa_camp-terms'], 'pa_camp-terms');
+					$camp_term_id = 0;
+					if (function_exists('intersoccer_translated_taxonomy_term')) {
+						$resolved = intersoccer_translated_taxonomy_term((string) $attrs['pa_camp-terms'], 'pa_camp-terms', (int) $var_id);
+						$camp_term_id = is_array($resolved) ? (int) $resolved['term_id'] : 0;
+					}
+					if (function_exists('intersoccer_pv_repair_set_object_term')) {
+						intersoccer_pv_repair_set_object_term((int) $var_id, 'pa_camp-terms', $camp_term_id, (string) $attrs['pa_camp-terms']);
+					} else {
+						wp_set_object_terms($var_id, $attrs['pa_camp-terms'], 'pa_camp-terms');
+					}
 					if (function_exists('intersoccer_sync_variation_taxonomy_attribute_to_translations')) {
 						intersoccer_sync_variation_taxonomy_attribute_to_translations((int) $var_id, 'pa_camp-terms', (string) $attrs['pa_camp-terms']);
 					}
 				}
 				if (!empty($attrs['pa_intersoccer-venues'])) {
 					update_post_meta($var_id, 'attribute_pa_intersoccer-venues', $attrs['pa_intersoccer-venues']);
-					wp_set_object_terms($var_id, $attrs['pa_intersoccer-venues'], 'pa_intersoccer-venues');
+					$venue_term_id = 0;
+					if (function_exists('intersoccer_translated_taxonomy_term')) {
+						$resolved = intersoccer_translated_taxonomy_term((string) $attrs['pa_intersoccer-venues'], 'pa_intersoccer-venues', (int) $var_id);
+						$venue_term_id = is_array($resolved) ? (int) $resolved['term_id'] : 0;
+					}
+					if (function_exists('intersoccer_pv_repair_set_object_term')) {
+						intersoccer_pv_repair_set_object_term((int) $var_id, 'pa_intersoccer-venues', $venue_term_id, (string) $attrs['pa_intersoccer-venues']);
+					} else {
+						wp_set_object_terms($var_id, $attrs['pa_intersoccer-venues'], 'pa_intersoccer-venues');
+					}
 					if (function_exists('intersoccer_sync_variation_taxonomy_attribute_to_translations')) {
 						intersoccer_sync_variation_taxonomy_attribute_to_translations((int) $var_id, 'pa_intersoccer-venues', (string) $attrs['pa_intersoccer-venues']);
 					}
@@ -3457,7 +3747,9 @@ class InterSoccer_Program_Manager {
 			}
 		}
 
-		wc_delete_product_transients($product_id);
+		if (!$dry_run) {
+			wc_delete_product_transients($product_id);
+		}
 
 		return $result;
 	}
@@ -3496,8 +3788,14 @@ class InterSoccer_Program_Manager {
 		}
 
 		if ($type === 'course') {
-			$defaults = intersoccer_attr_refresh_defaults('course');
-			foreach ($defaults as $meta_key => $default_value) {
+			// New variations still seed these when Program Manager does not pass them.
+			// Attribute refresh does not use this seed.
+			$meta_defaults = [
+				'_course_start_date' => function_exists('current_time') ? (string) current_time('Y-m-d') : gmdate('Y-m-d'),
+				'_course_total_weeks' => '16',
+				'_course_holiday_dates' => '',
+			];
+			foreach ($meta_defaults as $meta_key => $default_value) {
 				if (strpos($meta_key, '_') !== 0) {
 					continue;
 				}
@@ -3508,29 +3806,171 @@ class InterSoccer_Program_Manager {
 				if ($meta_key === '_course_holiday_dates') {
 					$value = self::normalize_course_holiday_dates($value);
 				}
+				if ($meta_key === '_course_start_date' || $meta_key === '_end_date') {
+					if (function_exists('intersoccer_admin_parse_date_result')) {
+						$parsed = intersoccer_admin_parse_date_result($value);
+						if ($parsed['ok']) {
+							$value = $parsed['ymd'];
+						} elseif ($parsed['invalid']) {
+							if (function_exists('intersoccer_admin_date_flag_error')) {
+								intersoccer_admin_date_flag_error(sprintf(
+									/* translators: %s is the date the admin typed. */
+									__('Date "%s" is not a valid day/month/year date. Use DD/MM/YYYY (for example 06/03/2027 for 6 March). That date was not saved.', 'intersoccer-product-variations'),
+									$parsed['input']
+								));
+							}
+							continue;
+						} else {
+							$value = '';
+						}
+					}
+				}
 				if ($meta_key === '_course_total_weeks') {
 					$value = (string) max(0, (int) $value);
 				}
 				update_post_meta($var_id, $meta_key, $value);
 			}
-			if (function_exists('intersoccer_sync_course_metadata_to_translations')) {
-				$start = (string) get_post_meta($var_id, '_course_start_date', true);
-				$weeks = (int) get_post_meta($var_id, '_course_total_weeks', true);
-				$holidays = get_post_meta($var_id, '_course_holiday_dates', true);
-				$discount = get_post_meta($var_id, '_course_weekly_discount', true);
-				$end = (string) get_post_meta($var_id, '_end_date', true);
-				intersoccer_sync_course_metadata_to_translations(
-					$var_id,
-					$start,
-					$weeks,
-					is_array($holidays) ? $holidays : [],
-					is_numeric($discount) ? (float) $discount : 0.0,
-					$end
-				);
-			}
+			self::sync_course_variation_translations_from_meta($var_id);
 		}
 
 		return $var_id;
+	}
+
+	/**
+	 * Copy regular/sale/active price from a source variation onto a new variation (before save()).
+	 *
+	 * @param WC_Product_Variation $new_var
+	 * @param WC_Product_Variation $source_var
+	 */
+	private static function copy_variation_prices_from_source($new_var, $source_var) {
+		if (!($new_var instanceof WC_Product_Variation) || !($source_var instanceof WC_Product_Variation)) {
+			return;
+		}
+
+		$regular = $source_var->get_regular_price('edit');
+		if ($regular !== '' && $regular !== null) {
+			$new_var->set_regular_price((string) $regular);
+		}
+
+		$sale       = $source_var->get_sale_price('edit');
+		$copy_sale  = ($sale !== '' && $sale !== null);
+		if ($copy_sale && method_exists($source_var, 'get_date_on_sale_to')) {
+			$to = $source_var->get_date_on_sale_to('edit');
+			if ($to && is_object($to) && method_exists($to, 'getTimestamp')) {
+				if ($to->getTimestamp() < time()) {
+					$copy_sale = false;
+				}
+			}
+		}
+
+		if ($copy_sale) {
+			$new_var->set_sale_price((string) $sale);
+			if (method_exists($source_var, 'get_date_on_sale_from')) {
+				$from = $source_var->get_date_on_sale_from('edit');
+				if ($from) {
+					$new_var->set_date_on_sale_from($from);
+				}
+			}
+			if (method_exists($source_var, 'get_date_on_sale_to')) {
+				$to = $source_var->get_date_on_sale_to('edit');
+				if ($to) {
+					$new_var->set_date_on_sale_to($to);
+				}
+			}
+		}
+
+		if ($copy_sale) {
+			$active = $source_var->get_price('edit');
+			if ($active !== '' && $active !== null) {
+				$new_var->set_price((string) $active);
+			} elseif ($regular !== '' && $regular !== null) {
+				$new_var->set_price((string) $regular);
+			}
+		} elseif ($regular !== '' && $regular !== null) {
+			$new_var->set_price((string) $regular);
+		}
+	}
+
+	/**
+	 * Copy camp/course variation meta used by booking and Program Manager completeness.
+	 *
+	 * @param int    $new_var_id
+	 * @param int    $source_var_id
+	 * @param string $product_type
+	 * @param bool   $roll_dates_one_year Year-roll shifts Y-m-d start and end dates forward 364 days (52 weeks). Course holidays are stored as an empty array.
+	 */
+	private static function copy_variation_booking_meta_from_source($new_var_id, $source_var_id, $product_type, $roll_dates_one_year = false) {
+		$new_var_id     = (int) $new_var_id;
+		$source_var_id  = (int) $source_var_id;
+		$product_type   = strtolower((string) $product_type);
+
+		if ($new_var_id <= 0 || $source_var_id <= 0 || !function_exists('intersoccer_pm_duplicate_variation_meta_keys')) {
+			return;
+		}
+
+		foreach (intersoccer_pm_duplicate_variation_meta_keys($product_type) as $meta_key) {
+			// Empty arrays are skipped below. Year-roll still stores [] for holidays,
+			// matching the admin cleared-holiday value.
+			if ($roll_dates_one_year && $meta_key === '_course_holiday_dates') {
+				$cleared = [];
+				if (function_exists('intersoccer_pm_roll_variation_date_meta')) {
+					$cleared = intersoccer_pm_roll_variation_date_meta(
+						$meta_key,
+						get_post_meta($source_var_id, $meta_key, true)
+					);
+				}
+				update_post_meta($new_var_id, $meta_key, is_array($cleared) ? $cleared : []);
+				continue;
+			}
+			$value = get_post_meta($source_var_id, $meta_key, true);
+			if ($value === '' || $value === null || $value === false) {
+				continue;
+			}
+			if (is_array($value) && $value === []) {
+				continue;
+			}
+			if ($roll_dates_one_year && function_exists('intersoccer_pm_roll_variation_date_meta')) {
+				$value = intersoccer_pm_roll_variation_date_meta($meta_key, $value);
+			}
+			if ($value === '' || $value === null || $value === false) {
+				continue;
+			}
+			if (is_array($value) && $value === []) {
+				continue;
+			}
+			update_post_meta($new_var_id, $meta_key, $value);
+		}
+
+		if ($product_type === 'course') {
+			self::sync_course_variation_translations_from_meta($new_var_id);
+		}
+	}
+
+	/**
+	 * Push course schedule meta to WPML translation variations when the sync helper exists.
+	 *
+	 * @param int $variation_id
+	 */
+	private static function sync_course_variation_translations_from_meta($variation_id) {
+		if (!function_exists('intersoccer_sync_course_metadata_to_translations')) {
+			return;
+		}
+
+		$variation_id = (int) $variation_id;
+		$start        = (string) get_post_meta($variation_id, '_course_start_date', true);
+		$weeks        = (int) get_post_meta($variation_id, '_course_total_weeks', true);
+		$holidays     = get_post_meta($variation_id, '_course_holiday_dates', true);
+		$discount     = get_post_meta($variation_id, '_course_weekly_discount', true);
+		$end          = (string) get_post_meta($variation_id, '_end_date', true);
+
+		intersoccer_sync_course_metadata_to_translations(
+			$variation_id,
+			$start,
+			$weeks,
+			is_array($holidays) ? $holidays : [],
+			is_numeric($discount) ? (float) $discount : 0.0,
+			$end
+		);
 	}
 
 	/**
@@ -3546,7 +3986,23 @@ class InterSoccer_Program_Manager {
 		$out = [];
 		foreach ($lines as $line) {
 			$line = trim((string) $line);
-			if ($line !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $line)) {
+			if ($line === '') {
+				continue;
+			}
+			if (function_exists('intersoccer_admin_parse_date_result')) {
+				$parsed = intersoccer_admin_parse_date_result($line);
+				if ($parsed['ok']) {
+					$out[] = $parsed['ymd'];
+				} elseif ($parsed['invalid'] && function_exists('intersoccer_admin_date_flag_error')) {
+					intersoccer_admin_date_flag_error(sprintf(
+						/* translators: %s is the date the admin typed. */
+						__('Holiday date "%s" is not a valid day/month/year date. Use DD/MM/YYYY (for example 06/03/2027 for 6 March). That date was not saved.', 'intersoccer-product-variations'),
+						$parsed['input']
+					));
+				}
+				continue;
+			}
+			if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $line)) {
 				$out[] = $line;
 			}
 		}
@@ -3592,7 +4048,6 @@ class InterSoccer_Program_List_Table extends WP_List_Table {
 
 	public function get_bulk_actions() {
 		$actions = [
-			'refresh_attrs'       => __('Refresh Variation Attributes', 'intersoccer-product-variations'),
 			'scaffold_variations' => __('Auto-scaffold Missing Variations', 'intersoccer-product-variations'),
 			'duplicate_to_year'   => __('Duplicate to year…', 'intersoccer-product-variations'),
 		];

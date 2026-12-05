@@ -92,6 +92,147 @@ function intersoccer_get_course_meta($variation_id, $meta_key, $default = null) 
 }
 
 /**
+ * Whether a course variation is set to charge the full course price.
+ *
+ * The flag is stored as 'yes' or 'no' in `_course_lock_full_price`. A missing or empty
+ * value means off, so existing courses keep late-start pricing. A translated copy with
+ * no value of its own follows the original-language variation (see intersoccer_get_course_meta()).
+ *
+ * @param int $variation_id Variation ID (any language).
+ * @return bool
+ */
+function intersoccer_course_price_is_locked($variation_id) {
+    $variation_id = (int) $variation_id;
+    if ($variation_id <= 0) {
+        return false;
+    }
+    $value = intersoccer_get_course_meta($variation_id, '_course_lock_full_price', '');
+    return $value === 'yes' || $value === '1' || $value === 1 || $value === true;
+}
+
+/**
+ * Full course price for a cart line whose course is set not to reduce the price for a late start.
+ *
+ * Carts built before the flag was switched on still hold a reduced base_price. Totals use
+ * this value to put such a line back to the full course price. Other lines return false and are
+ * left exactly as they are.
+ *
+ * @param array $cart_item WooCommerce cart item.
+ * @return float|false Full course price, or false when the line is not a locked course.
+ */
+function intersoccer_locked_course_cart_item_price($cart_item) {
+    $variation_id = isset($cart_item['variation_id']) ? (int) $cart_item['variation_id'] : 0;
+    $product_id = isset($cart_item['product_id']) ? (int) $cart_item['product_id'] : 0;
+    if ($variation_id <= 0 || $product_id <= 0 || !intersoccer_course_price_is_locked($variation_id)) {
+        return false;
+    }
+    if (!class_exists('InterSoccer_Course')) {
+        return false;
+    }
+    return (float) InterSoccer_Course::calculate_price($product_id, $variation_id);
+}
+
+/**
+ * Whether a cart or pricing-context line is a course set to charge the full course price.
+ *
+ * Locked lines still count as a first course for same-season grouping, but they
+ * must not receive the same-season discount themselves.
+ *
+ * @param array $item Cart item, cart-context item, or legacy wrapper with an "item" key.
+ * @return bool
+ */
+function intersoccer_course_cart_line_is_full_price_locked($item) {
+    if (!is_array($item) || !function_exists('intersoccer_course_price_is_locked')) {
+        return false;
+    }
+    if (isset($item['item']) && is_array($item['item'])) {
+        $item = $item['item'];
+    }
+    $variation_id = isset($item['variation_id']) ? (int) $item['variation_id'] : 0;
+    if ($variation_id <= 0 && isset($item['product_id'])) {
+        $variation_id = (int) $item['product_id'];
+    }
+    return intersoccer_course_price_is_locked($variation_id);
+}
+
+/**
+ * Choose the line that should receive the same-season course discount.
+ *
+ * $items must already be in the caller's first-course order (price ascending
+ * for live cart totals). Index 0 is never discounted. Locked full-price
+ * courses are skipped, so the discount can move to a later unlocked course.
+ *
+ * @param array $items Context items for one child and season.
+ * @return array|null The item to discount, or null when none is eligible.
+ */
+function intersoccer_same_season_discount_recipient($items) {
+    if (!is_array($items) || count($items) < 2) {
+        return null;
+    }
+    for ($i = 1; $i < count($items); $i++) {
+        if (intersoccer_course_cart_line_is_full_price_locked($items[$i])) {
+            continue;
+        }
+        return $items[$i];
+    }
+    return null;
+}
+
+/**
+ * Clear WooCommerce variation price transients for a course variation and its parent.
+ *
+ * Variation price transients live on the parent product. A first-time write of the
+ * lock flag fires added_post_meta rather than updated_post_meta, so callers must
+ * clear the parent here and not only the variation.
+ *
+ * @param int $variation_id Variation ID.
+ */
+function intersoccer_clear_course_variation_price_transients($variation_id) {
+    $variation_id = (int) $variation_id;
+    if ($variation_id <= 0) {
+        return;
+    }
+
+    $parent_id = 0;
+    if (function_exists('wp_get_post_parent_id')) {
+        $parent_id = (int) wp_get_post_parent_id($variation_id);
+    }
+    if ($parent_id <= 0 && function_exists('wc_get_product')) {
+        $product = wc_get_product($variation_id);
+        if ($product && method_exists($product, 'get_parent_id')) {
+            $parent_id = (int) $product->get_parent_id();
+        }
+    }
+
+    if (function_exists('wc_delete_product_transients')) {
+        wc_delete_product_transients($variation_id);
+        if ($parent_id > 0) {
+            wc_delete_product_transients($parent_id);
+        }
+    }
+
+    if ($parent_id > 0 && function_exists('wp_cache_delete')) {
+        wp_cache_delete('wc_var_prices_' . $parent_id, 'wc_var_prices');
+    }
+}
+
+/**
+ * Drop the parent variation price cache when the flat-price lock meta changes.
+ *
+ * @param mixed  $meta_id    Meta ID, or a list of IDs on deleted_post_meta.
+ * @param int    $post_id    Variation ID.
+ * @param string $meta_key   Meta key.
+ * @param mixed  $meta_value Meta value (unused).
+ */
+function intersoccer_clear_caches_on_course_lock_meta($meta_id, $post_id, $meta_key, $meta_value = '') {
+    unset($meta_id, $meta_value);
+    if ($meta_key !== '_course_lock_full_price') {
+        return;
+    }
+    intersoccer_clear_course_variation_price_transients((int) $post_id);
+}
+
+/**
  * Class to handle course-specific calculations.
  */
 if (!class_exists('InterSoccer_Course')) {
@@ -257,7 +398,14 @@ class InterSoccer_Course {
      * @param int $total_weeks Total sessions the customer should receive.
      * @return string End date in 'Y-m-d' or empty.
      */
-    public static function calculate_end_date($variation_id, $total_weeks) {
+    /**
+     * Proposed end date for a variation. Does not write.
+     *
+     * @param int $variation_id Variation ID.
+     * @param int $total_weeks  Total sessions the customer should receive.
+     * @return string End date in 'Y-m-d' or empty.
+     */
+    public static function preview_end_date($variation_id, $total_weeks) {
         $context = self::build_context(0, $variation_id, ['include_base_price' => false]);
 
         if ($total_weeks && $total_weeks !== $context->get_total_weeks()) {
@@ -273,7 +421,11 @@ class InterSoccer_Course {
             );
         }
 
-        $end_date = self::schedule_calculator()->calculate_end_date($context);
+        return (string) self::schedule_calculator()->calculate_end_date($context);
+    }
+
+    public static function calculate_end_date($variation_id, $total_weeks) {
+        $end_date = self::preview_end_date($variation_id, $total_weeks);
 
         if ($end_date) {
             update_post_meta($variation_id, '_end_date', $end_date);
@@ -495,6 +647,19 @@ class InterSoccer_Course {
         $hash['intersoccer_course_pricing_day'] = $current_day;
         $hash['intersoccer_course_pricing_version'] = '2';
 
+        $lock_bits = [];
+        if (method_exists($product, 'get_children')) {
+            foreach ((array) $product->get_children() as $child_id) {
+                $child_id = (int) $child_id;
+                if ($child_id <= 0) {
+                    continue;
+                }
+                $locked = function_exists('intersoccer_course_price_is_locked') && intersoccer_course_price_is_locked($child_id);
+                $lock_bits[] = $child_id . ':' . ($locked ? '1' : '0');
+            }
+        }
+        $hash['intersoccer_course_lock_full_price'] = implode(',', $lock_bits);
+
         return $hash;
     }
 }
@@ -502,6 +667,12 @@ class InterSoccer_Course {
 
 if (function_exists('add_filter')) {
     add_filter('woocommerce_get_variation_prices_hash', ['InterSoccer_Course', 'filter_variation_prices_hash'], 10, 3);
+}
+
+if (function_exists('add_action')) {
+    add_action('added_post_meta', 'intersoccer_clear_caches_on_course_lock_meta', 10, 4);
+    add_action('updated_post_meta', 'intersoccer_clear_caches_on_course_lock_meta', 10, 4);
+    add_action('deleted_post_meta', 'intersoccer_clear_caches_on_course_lock_meta', 10, 4);
 }
 
 // Procedural wrappers for backward compatibility
@@ -673,6 +844,19 @@ function intersoccer_course_info_shortcode($atts) {
 }
 
 /**
+ * Course-info label plus the shared label/value separator.
+ *
+ * Uses the existing unpunctuated msgid so FR/DE stay on one catalog entry.
+ *
+ * @param string $msgid English label without a trailing colon.
+ * @return string
+ */
+function intersoccer_pv_course_info_labeled($msgid) {
+    return __($msgid, 'intersoccer-product-variations')
+        . _x(':', 'label/value separator', 'intersoccer-product-variations');
+}
+
+/**
  * Render course information HTML
  *
  * @param int $product_id Product ID
@@ -708,7 +892,7 @@ function intersoccer_render_course_info($product_id, $variation_id, $inner_only 
     if (!$inner_only) {
         if ($plain) {
             echo '<div class="intersoccer-course-info">';
-            echo '<strong>' . __('Course Information:', 'intersoccer-product-variations') . '</strong><br>';
+            echo '<strong>' . intersoccer_pv_course_info_labeled('Course Information') . '</strong><br>';
         } else {
             echo '<div class="intersoccer-course-info">';
             echo '<h4>' . __('Course Information', 'intersoccer-product-variations') . '</h4>';
@@ -719,26 +903,26 @@ function intersoccer_render_course_info($product_id, $variation_id, $inner_only 
     // Start Date
     if ($start_date) {
         $formatted_start = intersoccer_pv_format_ymd_for_customer_display($start_date);
-        echo '<p><strong>' . __('Start Date:', 'intersoccer-product-variations') . '</strong> ' . esc_html($formatted_start) . '</p>';
+        echo '<p><strong>' . intersoccer_pv_course_info_labeled('Start Date') . '</strong> ' . esc_html($formatted_start) . '</p>';
     }
 
     // End Date
     if ($end_date) {
         $formatted_end = intersoccer_pv_format_ymd_for_customer_display($end_date);
-        echo '<p><strong>' . __('End Date:', 'intersoccer-product-variations') . '</strong> ' . esc_html($formatted_end) . '</p>';
+        echo '<p><strong>' . intersoccer_pv_course_info_labeled('End Date') . '</strong> ' . esc_html($formatted_end) . '</p>';
     }
 
     // Total Weeks
-    echo '<p><strong>' . __('Total Sessions:', 'intersoccer-product-variations') . '</strong> ' . esc_html($total_weeks) . '</p>';
+    echo '<p><strong>' . intersoccer_pv_course_info_labeled('Total Sessions') . '</strong> ' . esc_html($total_weeks) . '</p>';
 
     // Remaining Sessions
     if ($remaining_sessions !== $total_weeks) {
-        echo '<p><strong>' . __('Remaining Sessions:', 'intersoccer-product-variations') . '</strong> ' . esc_html($remaining_sessions) . '</p>';
+        echo '<p><strong>' . intersoccer_pv_course_info_labeled('Remaining Sessions') . '</strong> ' . esc_html($remaining_sessions) . '</p>';
     }
 
     // Holidays
     if (!empty($holidays) && is_array($holidays)) {
-        echo '<p><strong>' . __('Holidays:', 'intersoccer-product-variations') . '</strong></p>';
+        echo '<p><strong>' . intersoccer_pv_course_info_labeled('Holidays') . '</strong></p>';
         echo '<ul style="margin-left: 20px;">';
         foreach ($holidays as $holiday) {
             if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $holiday)) {

@@ -617,22 +617,67 @@ function intersoccer_normalize_canonical_activity_type($product_type) {
 }
 
 /**
+ * Accent folding map when WordPress remove_accents() is unavailable (tests / early bootstrap).
+ *
+ * @return array<string,string>
+ */
+function intersoccer_booking_type_accent_transliteration_map() {
+    return [
+        'à' => 'a', 'â' => 'a', 'ä' => 'a', 'á' => 'a',
+        'À' => 'A', 'Â' => 'A', 'Ä' => 'A', 'Á' => 'A',
+        'é' => 'e', 'è' => 'e', 'ê' => 'e', 'ë' => 'e',
+        'É' => 'E', 'È' => 'E', 'Ê' => 'E', 'Ë' => 'E',
+        'ù' => 'u', 'û' => 'u', 'ü' => 'u', 'ú' => 'u',
+        'Ù' => 'U', 'Û' => 'U', 'Ü' => 'U', 'Ú' => 'U',
+        'ô' => 'o', 'ö' => 'o', 'ó' => 'o',
+        'Ô' => 'O', 'Ö' => 'O', 'Ó' => 'O',
+        'î' => 'i', 'ï' => 'i', 'í' => 'i',
+        'Î' => 'I', 'Ï' => 'I', 'Í' => 'I',
+        'ç' => 'c', 'Ç' => 'C',
+        'ß' => 'ss',
+    ];
+}
+
+/**
+ * Strip Unicode combining marks when intl NFC is unavailable or failed.
+ *
+ * @param string $text Raw label after html_entity_decode/trim.
+ * @return string
+ */
+function intersoccer_booking_type_strip_combining_marks($text) {
+    $text = (string) $text;
+    $stripped = preg_replace('/\p{Mn}/u', '', $text);
+    return $stripped !== null ? $stripped : $text;
+}
+
+/**
+ * NFC-normalize booking-type labels (NFD-safe) before accent removal.
+ *
+ * @param string $text Raw label after html_entity_decode/trim.
+ * @return string
+ */
+function intersoccer_booking_type_unicode_compose($text) {
+    $text = (string) $text;
+    if (class_exists('Normalizer')) {
+        $normalized = Normalizer::normalize($text, Normalizer::FORM_C);
+        if ($normalized !== false) {
+            return $normalized;
+        }
+    }
+    return intersoccer_booking_type_strip_combining_marks($text);
+}
+
+/**
  * @param mixed $raw Slug or display label.
  * @return string full-week|single-days|full-term|buyclub|other|''
  */
 function intersoccer_normalize_canonical_booking_type($raw) {
     $raw = html_entity_decode(trim((string) $raw), ENT_QUOTES, 'UTF-8');
+    $raw = intersoccer_booking_type_unicode_compose($raw);
     if (function_exists('remove_accents')) {
         $raw = remove_accents($raw);
     } else {
-        $raw = strtr($raw, [
-            'à' => 'a', 'â' => 'a', 'ä' => 'a', 'á' => 'a',
-            'é' => 'e', 'è' => 'e', 'ê' => 'e', 'ë' => 'e',
-            'ù' => 'u', 'û' => 'u', 'ü' => 'u', 'ú' => 'u',
-            'ô' => 'o', 'ö' => 'o', 'ó' => 'o',
-            'î' => 'i', 'ï' => 'i', 'í' => 'i',
-            'ç' => 'c',
-        ]);
+        $raw = strtr($raw, intersoccer_booking_type_accent_transliteration_map());
     }
     $raw = strtolower($raw);
     if ($raw === '') {
@@ -2026,6 +2071,7 @@ function intersoccer_privacy_redaction_string_msgids() {
         'Medical information: provided (view or update in My Account).',
         'Age at camp start: %d',
         'Birth year: %s',
+        'Age at course start: %d',
     ];
 }
 
@@ -2043,6 +2089,10 @@ function intersoccer_privacy_redaction_string_i18n_map() {
         'Age at camp start: %d' => [
             'fr' => 'Âge au début du camp : %d',
             'de' => 'Alter bei Campbeginn: %d',
+        ],
+        'Age at course start: %d' => [
+            'fr' => "Âge au début du cours\u{00A0}: %d",
+            'de' => 'Alter bei Kursbeginn: %d',
         ],
         'Birth year: %s' => [
             'fr' => 'Année de naissance : %s',
@@ -2516,6 +2566,36 @@ function intersoccer_normalize_attendee_dob_order_meta_value($value) {
 }
 
 /**
+ * Course order lines use the course age label. Camps and other types keep the camp label.
+ *
+ * @param object $item Order line.
+ * @return bool
+ */
+function intersoccer_order_item_is_course($item) {
+    if (!is_object($item) || !method_exists($item, 'get_meta')) {
+        return false;
+    }
+
+    $activity = strtolower(trim((string) $item->get_meta('Activity Type', true)));
+    if ($activity === 'course') {
+        return true;
+    }
+
+    $product_id = 0;
+    if (method_exists($item, 'get_product_id')) {
+        $product_id = (int) $item->get_product_id();
+    }
+    if ($product_id <= 0 && method_exists($item, 'get_variation_id')) {
+        $product_id = (int) $item->get_variation_id();
+    }
+    if ($product_id > 0 && function_exists('intersoccer_get_product_type')) {
+        return intersoccer_get_product_type($product_id) === 'course';
+    }
+
+    return false;
+}
+
+/**
  * Redacted attendee DOB string for emails and thank-you page.
  *
  * @param mixed           $value Raw DOB meta value.
@@ -2550,7 +2630,10 @@ function intersoccer_format_attendee_dob_for_redacted_surface($value, $item) {
     if ($ref !== null && function_exists('intersoccer_age_on_date')) {
         $age = intersoccer_age_on_date($dob_ymd, $ref);
         if ($age !== null) {
-            return intersoccer_pv_privacy_string('Age at camp start: %d', [(int) $age]);
+            $msgid = intersoccer_order_item_is_course($item)
+                ? 'Age at course start: %d'
+                : 'Age at camp start: %d';
+            return intersoccer_pv_privacy_string($msgid, [(int) $age]);
         }
     }
 
@@ -3143,7 +3226,9 @@ function intersoccer_pv_translate_order_meta_token_for_display($label) {
         return __($label, 'intersoccer-product-variations');
     }
 
-    $seasons = ['Summer', 'Autumn', 'Spring', 'Winter'];
+    $seasons = function_exists('intersoccer_attr_program_season_customer_labels')
+        ? intersoccer_attr_program_season_customer_labels()
+        : ['Summer', 'Autumn', 'Spring', 'Winter'];
     if (in_array($label, $seasons, true)) {
         return __($label, 'intersoccer-product-variations');
     }
@@ -3259,7 +3344,11 @@ function intersoccer_translate_stored_order_meta_display_key($display_key, $meta
     $lookup = $meta_key !== '' ? $meta_key : $display_key;
     $map = intersoccer_stored_order_meta_display_key_map();
     if (isset($map[$lookup])) {
-        return intersoccer_pv_translate_textdomain_msgid_for_customer((string) $map[$lookup]);
+        $msgid = (string) $map[$lookup];
+        if ($msgid === 'Sites InterSoccer') {
+            $msgid = 'InterSoccer Venues';
+        }
+        return intersoccer_pv_translate_textdomain_msgid_for_customer($msgid);
     }
 
     return $display_key;
@@ -3673,7 +3762,8 @@ function intersoccer_pv_resolve_fr_de_language_code() {
 }
 
 /**
- * Cart, checkout, order customer surfaces where registry attribute labels may be translated.
+ * Cart, checkout, order, product-page, and mini-cart surfaces where registry
+ * attribute labels may be translated for shoppers.
  *
  * @return bool
  */
@@ -3693,6 +3783,10 @@ function intersoccer_pv_is_cart_checkout_order_customer_surface() {
         if ($action === 'update_order_review') {
             return true;
         }
+        // Header mini-cart fragment refresh is not is_cart() and is not wp-admin.
+        if ($action === 'get_refreshed_fragments' && !intersoccer_pv_is_admin_attribute_label_screen()) {
+            return true;
+        }
     }
 
     if (function_exists('is_cart') && is_cart()) {
@@ -3708,8 +3802,70 @@ function intersoccer_pv_is_cart_checkout_order_customer_surface() {
         return true;
     }
 
+    if (intersoccer_pv_is_storefront_product_page()) {
+        return true;
+    }
+
+    if (intersoccer_pv_is_mini_cart_display()) {
+        return true;
+    }
+
     return false;
 }
+
+/**
+ * wp-admin screens, including admin-ajax. Storefront wc-ajax is not admin.
+ *
+ * @return bool
+ */
+function intersoccer_pv_is_admin_attribute_label_screen() {
+    return function_exists('is_admin') && is_admin();
+}
+
+/**
+ * Singular product page rendered for a shopper (not the product editor).
+ *
+ * @return bool
+ */
+function intersoccer_pv_is_storefront_product_page() {
+    if (intersoccer_pv_is_admin_attribute_label_screen()) {
+        return false;
+    }
+
+    return function_exists('is_product') && is_product();
+}
+
+/**
+ * Classic mini-cart template is rendering (header widget or fragment refresh).
+ *
+ * @return bool
+ */
+function intersoccer_pv_is_mini_cart_display() {
+    if (intersoccer_pv_is_admin_attribute_label_screen()) {
+        return false;
+    }
+
+    return isset($GLOBALS['intersoccer_pv_mini_cart_depth']) && (int) $GLOBALS['intersoccer_pv_mini_cart_depth'] > 0;
+}
+
+/**
+ * Mark the start of a classic mini-cart render.
+ */
+function intersoccer_pv_begin_mini_cart_display() {
+    $depth = isset($GLOBALS['intersoccer_pv_mini_cart_depth']) ? (int) $GLOBALS['intersoccer_pv_mini_cart_depth'] : 0;
+    $GLOBALS['intersoccer_pv_mini_cart_depth'] = $depth + 1;
+}
+
+/**
+ * Mark the end of a classic mini-cart render.
+ */
+function intersoccer_pv_end_mini_cart_display() {
+    $depth = isset($GLOBALS['intersoccer_pv_mini_cart_depth']) ? (int) $GLOBALS['intersoccer_pv_mini_cart_depth'] : 0;
+    $GLOBALS['intersoccer_pv_mini_cart_depth'] = $depth > 0 ? $depth - 1 : 0;
+}
+
+add_action('woocommerce_before_mini_cart', 'intersoccer_pv_begin_mini_cart_display', 0);
+add_action('woocommerce_after_mini_cart', 'intersoccer_pv_end_mini_cart_display', 999);
 
 /**
  * True while WooCommerce is persisting checkout order line meta (not display).
@@ -3726,7 +3882,7 @@ function intersoccer_pv_is_writing_checkout_order_line_meta() {
 }
 
 /**
- * Whether FR/DE cart/checkout/order/email surfaces should rewrite English attribute labels.
+ * Whether FR/DE shopper surfaces should rewrite English attribute labels.
  *
  * @return bool
  */

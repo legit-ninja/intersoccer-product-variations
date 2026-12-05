@@ -107,6 +107,31 @@ class AtcClickSubmitFlowContractTest extends TestCase
         $this->assertStringContainsString('intersoccerPvShowStashWaitTimeoutNotice', $php);
     }
 
+    public function testButtonStateUpdateDefersEnableWhileStashWaitHolds(): void
+    {
+        $php = $this->elementorWidgetsSource();
+        $this->assertStringContainsString('function intersoccerPvKeepAddToCartDisabledDuringWait(', $php);
+        $this->assertStringContainsString('intersoccerPvIsStashSubmitWaitInProgress()', $php);
+        $this->assertStringContainsString('intersoccerPvKeepAddToCartDisabledDuringWait($button, true)', $php);
+        $this->assertStringContainsString('intersoccerPvKeepAddToCartDisabledDuringWait($button, false)', $php);
+        $this->assertStringContainsString('intersoccerPvKeepAddToCartDisabledDuringWait($targets, shouldEnable)', $php);
+        $this->assertStringContainsString("window.intersoccerPvKeepAddToCartDisabledDuringWait = intersoccerPvKeepAddToCartDisabledDuringWait", $php);
+        $details = file_get_contents(dirname(__DIR__) . '/js/variation-details.js');
+        $enhancer = file_get_contents(dirname(__DIR__) . '/js/product-enhancer.js');
+        $this->assertStringContainsString('intersoccerPvKeepAddToCartDisabledDuringWait', $details);
+        $this->assertStringContainsString('intersoccerPvKeepAddToCartDisabledDuringWait', $enhancer);
+    }
+
+    public function testBuyNowStaysDisabledWhileWooSelectionClassRemains(): void
+    {
+        $php = $this->elementorWidgetsSource();
+        $this->assertStringContainsString('wooSelectionPending', $php);
+        $this->assertStringContainsString("var shouldEnable = readyForCart && !wooSelectionPending;", $php);
+        $this->assertStringContainsString('show_variation.intersoccerPvBuyNow', $php);
+        $this->assertStringContainsString('intersoccerPvWooSelectionTimer', $php);
+        $this->assertStringContainsString("if (!buttonHeld && wooSelectionClass)", $php);
+    }
+
     public function testProductEnhancerJsIsNotRegisteredOrEnqueued(): void
     {
         $main = file_get_contents(dirname(__DIR__) . '/intersoccer-product-variations.php');

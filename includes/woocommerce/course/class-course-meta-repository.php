@@ -61,6 +61,9 @@ if (!class_exists('InterSoccer_Course_Meta_Repository')) {
             if (!is_array($holidays)) {
                 $holidays = [];
             }
+            $lock_full_price = function_exists('intersoccer_course_price_is_locked')
+                ? intersoccer_course_price_is_locked($pricing_subject_id)
+                : false;
 
             if ($canonical_variation_id && $canonical_variation_id !== $variation_id) {
                 $this->prime_meta_cache([$canonical_variation_id]);
@@ -74,7 +77,8 @@ if (!class_exists('InterSoccer_Course_Meta_Repository')) {
                 $total_weeks,
                 $session_rate,
                 $start_date,
-                $holidays
+                $holidays,
+                $lock_full_price
             );
         }
 

@@ -60,7 +60,7 @@ class PmWpmlSyncTest extends TestCase {
 		$en_var = $this->en_var;
 
 		if (!class_exists('WC_Product_Variation', false)) {
-			eval('class WC_Product_Variation {}');
+			eval('class WC_Product_Variation { public function get_attributes() { return []; } }');
 		}
 		if (!class_exists('PmWpmlMockVariableProduct', false)) {
 			eval(<<<'PHP'
@@ -115,10 +115,20 @@ PHP
 				return true;
 			}
 		}
-		if (!function_exists('wp_set_object_terms')) {
-			function wp_set_object_terms($object_id, $terms, $taxonomy, $append = false) {
+		if (!isset($GLOBALS['intersoccer_test_wp_set_object_terms'])) {
+			$GLOBALS['intersoccer_test_wp_set_object_terms'] = static function ($object_id, $terms, $taxonomy, $append = false) {
+				unset($append);
+				$stored = [];
+				foreach ((array) $terms as $term) {
+					if (is_numeric($term) && !empty($GLOBALS['intersoccer_test_terms'][(int) $term]['name'])) {
+						$stored[] = (string) $GLOBALS['intersoccer_test_terms'][(int) $term]['name'];
+					} elseif (!is_numeric($term) && (string) $term !== '') {
+						$stored[] = (string) $term;
+					}
+				}
+				$GLOBALS['intersoccer_test_product_terms'][(int) $object_id][$taxonomy] = $stored;
 				return true;
-			}
+			};
 		}
 		if (!function_exists('get_post')) {
 			function get_post($id) {
@@ -260,8 +270,8 @@ PHP
 
 		$this->assertSame('2026-07-06', get_post_meta($this->fr_var, '_camp_start_date', true));
 		$this->assertSame('2026-07-10', get_post_meta($this->de_var, '_camp_end_date', true));
-		$this->assertSame('geneve-stade', get_post_meta($this->fr_var, 'attribute_pa_intersoccer-venues', true));
-		$this->assertSame('geneve-stade', get_post_meta($this->de_var, 'attribute_pa_intersoccer-venues', true));
+		$this->assertSame('', get_post_meta($this->fr_var, 'attribute_pa_intersoccer-venues', true));
+		$this->assertSame('', get_post_meta($this->de_var, 'attribute_pa_intersoccer-venues', true));
 	}
 
 	public function test_sync_path_refreshes_existing_translations_without_duplicate(): void {

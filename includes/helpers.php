@@ -494,6 +494,61 @@ function intersoccer_pm_is_year_qualified_season_label($label) {
 }
 
 /**
+ * Move one Y-m-d date forward 364 days (52 weeks).
+ *
+ * Weekdays stay the same. The shift is always 364 days and does not follow
+ * the target program year. Anything that is not a real Y-m-d date is returned
+ * unchanged.
+ *
+ * @param mixed $value Raw meta value.
+ * @return mixed
+ */
+function intersoccer_pm_roll_ymd_one_year($value) {
+    if (!is_string($value)) {
+        return $value;
+    }
+    $value = trim($value);
+    if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $value, $matches)) {
+        return $value;
+    }
+    $year  = (int) $matches[1];
+    $month = (int) $matches[2];
+    $day   = (int) $matches[3];
+    if (!checkdate($month, $day, $year)) {
+        return $value;
+    }
+    return gmdate('Y-m-d', gmmktime(0, 0, 0, $month, $day + 364, $year));
+}
+
+/**
+ * Roll schedule dates inside one duplicated variation meta value.
+ *
+ * Start/end keys move forward 364 days (52 weeks). Weekdays stay the same.
+ * Course holiday lists are cleared to an empty array for the office to enter.
+ * Week index and other non-date meta are left as stored.
+ *
+ * @param string $meta_key Variation meta key.
+ * @param mixed  $value    Raw meta value.
+ * @return mixed
+ */
+function intersoccer_pm_roll_variation_date_meta($meta_key, $value) {
+    $meta_key = (string) $meta_key;
+    $single_date_keys = [
+        '_camp_start_date',
+        '_camp_end_date',
+        '_course_start_date',
+        '_end_date',
+    ];
+    if (in_array($meta_key, $single_date_keys, true)) {
+        return intersoccer_pm_roll_ymd_one_year($value);
+    }
+    if ($meta_key === '_course_holiday_dates') {
+        return [];
+    }
+    return $value;
+}
+
+/**
  * Compose a same-season discount key from season label + optional program year.
  *
  * When year is known (pa_program-year), returns "season|YYYY" so evergreen seasons
@@ -1005,6 +1060,17 @@ function intersoccer_discount_canonicalize_season_label($label) {
             return $canonical;
         }
     }
+    // Specialized evergreen seasons (not the bare four) share one EN name across FR/DE
+    // even before a term row exists. Bare Winter/Spring stay untouched.
+    if (function_exists('intersoccer_attr_program_season_record_for_label')) {
+        $record = intersoccer_attr_program_season_record_for_label($label);
+        if (is_array($record) && in_array((string) ($record['activity'] ?? ''), ['camp', 'course'], true)) {
+            $canonical_name = (string) ($record['name'] ?? '');
+            if ($canonical_name !== '') {
+                return $canonical_name;
+            }
+        }
+    }
     return $label;
 }
 
@@ -1079,19 +1145,24 @@ function intersoccer_pv_manage_players_url() {
         return '';
     }
 
+    $url = '';
     if (function_exists('wc_get_endpoint_url') && function_exists('wc_get_page_permalink')) {
         $account = wc_get_page_permalink('myaccount');
         if (is_string($account) && $account !== '') {
-            return wc_get_endpoint_url($slug, '', $account);
+            $url = wc_get_endpoint_url($slug, '', $account);
         }
     }
 
-    if (function_exists('wc_get_account_endpoint_url')) {
-        $url = wc_get_account_endpoint_url($slug);
-        return is_string($url) ? $url : '';
+    if ($url === '' && function_exists('wc_get_account_endpoint_url')) {
+        $endpoint_url = wc_get_account_endpoint_url($slug);
+        $url = is_string($endpoint_url) ? $endpoint_url : '';
     }
 
-    return '';
+    if ($url !== '' && function_exists('intersoccer_pv_account_url_with_return')) {
+        return intersoccer_pv_account_url_with_return($url);
+    }
+
+    return $url;
 }
 
 /**

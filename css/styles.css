@@ -41,6 +41,34 @@ form.variations_form:has(.intersoccer-injected) .woocommerce-variation-add-to-ca
     max-width: 100%;
 }
 
+.intersoccer-player-selection .intersoccer-player-content .intersoccer-attendee-notification {
+    text-align: left;
+    margin-top: 0.65rem;
+    /* Stay in normal flow under the login prompt. WooCommerce notices
+       are position:relative, which would paint over a wrapped, floated
+       Create account button. */
+    position: static;
+    float: none;
+    clear: both;
+    display: block;
+    inset: auto;
+    transform: none;
+}
+
+/* Theme centres the error icon above the line (top 0, left 50%,
+   translateX -50%, 35px top padding). These notices are left-aligned,
+   so put the icon on the left and indent the text past it. Info notices
+   keep the theme rule that hides their icon. */
+.intersoccer-player-selection .intersoccer-player-content .intersoccer-attendee-notification.woocommerce-error {
+    padding: 0 0 0 1.75em;
+}
+
+.intersoccer-player-selection .intersoccer-player-content .intersoccer-attendee-notification.woocommerce-error::before {
+    top: 0;
+    left: 0;
+    transform: none;
+}
+
 .intersoccer-day-checkboxes {
     display: flex;
     flex-wrap: wrap;
@@ -177,4 +205,98 @@ form.variations_form:has(.intersoccer-injected) .woocommerce-variation-add-to-ca
 .intersoccer-total-cost {
     margin-top: 10px;
     font-size: 1.1em;
+}
+
+/* Contain floated children so a wrapped button cannot hang out of the
+   paragraph and sit under the attendee notice. */
+.intersoccer-login-prompt {
+    display: flow-root;
+}
+
+/* WooCommerce core uses `.woocommerce div.product form.cart .button
+   { float: left }`, which pulls the Create account control out of the
+   prompt when the links wrap. Undo that for these prompt links only. */
+.woocommerce div.product form.cart .intersoccer-login-prompt .button,
+.woocommerce div.product form.cart .intersoccer-login-prompt .intersoccer-booking-return-link,
+.intersoccer-login-prompt .button,
+.intersoccer-login-prompt .intersoccer-booking-return-link {
+    float: none;
+}
+
+/* Buy Now's size lives on `.single_add_to_cart_button`, which this link
+   is not, so it cannot inherit those declarations. The theme sets them
+   in pixels (no custom properties) at the same breakpoints copied below.
+   Type size uses the theme variable until the 479px rule, where the
+   theme hardcodes 14px. Radius, weight, and colours stay on `.button`.
+   A block box keeps the control under the sentence. The label stays on
+   one line: the theme's 55% variations column is narrower than the
+   French label around 480px, and a capped button wraps inside the pill. */
+.woocommerce div.product form.cart .intersoccer-login-prompt .button,
+.intersoccer-login-prompt .button {
+    clear: both;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    width: fit-content;
+    max-width: none;
+    margin: 0.65rem 0 0;
+    white-space: nowrap;
+    text-transform: capitalize;
+    font-size: var(--theme-font-button_font-size);
+    height: 52px;
+    line-height: 52px;
+    padding: 0 38px;
+}
+
+@media (max-width: 1279px) {
+    .woocommerce div.product form.cart .intersoccer-login-prompt .button,
+    .intersoccer-login-prompt .button {
+        height: 50px;
+        line-height: 50px;
+        padding: 0 50px;
+    }
+}
+
+@media (max-width: 767px) {
+    .woocommerce div.product form.cart .intersoccer-login-prompt .button,
+    .intersoccer-login-prompt .button {
+        height: 45px;
+        line-height: 45px;
+        padding: 0 40px;
+    }
+}
+
+@media (max-width: 479px) {
+    .woocommerce div.product form.cart .intersoccer-login-prompt .button,
+    .intersoccer-login-prompt .button {
+        padding: 0 30px;
+        font-size: 14px;
+    }
+}
+
+/* In normal flow above the booking form. WooCommerce marks these notices
+   position:relative, which paints them over later content that is pulled up. */
+.woocommerce .intersoccer-booking-return-note.woocommerce-message,
+.woocommerce .intersoccer-booking-return-note.woocommerce-info,
+.intersoccer-booking-return-note {
+    position: static;
+    float: none;
+    clear: both;
+    display: block;
+    width: auto;
+    margin: 0 0 1rem;
+    text-align: start;
+    inset: auto;
+    transform: none;
+}
+
+.intersoccer-add-another-child {
+    margin: 0.5rem 0 0;
+}
+
+.intersoccer-add-another-child .intersoccer-booking-return-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
 }

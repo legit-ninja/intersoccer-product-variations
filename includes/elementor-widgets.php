@@ -106,6 +106,9 @@ $intersoccer_elementor_product_page_cb = function () {
                     <p class="intersoccer-login-prompt"><?php echo $player_assignment_i18n['loginPromptHtml']; ?></p>
                 <?php else : ?>
                     <p class="intersoccer-loading-players"><?php echo esc_html($player_assignment_i18n['loadingPlayers']); ?></p>
+                    <?php if (!empty($player_assignment_i18n['addAnotherChildHtml'])) : ?>
+                        <?php echo $player_assignment_i18n['addAnotherChildHtml']; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built with wp_kses in intersoccer_pv_add_another_child_html(). ?>
+                    <?php endif; ?>
                 <?php endif; ?>
                 <div class="woocommerce-info intersoccer-attendee-notification" style="display: none;"><?php echo esc_html($player_assignment_i18n['selectAttendeeToAdd']); ?></div>
             </div>
@@ -293,6 +296,11 @@ $intersoccer_elementor_product_page_cb = function () {
                 ajax_url: <?php echo wp_json_encode(admin_url('admin-ajax.php')); ?>,
                 nonce: <?php echo wp_json_encode(wp_create_nonce('intersoccer_nonce')); ?>,
                 user_id: <?php echo (int) $user_id; ?>,
+                productPermalink: <?php echo wp_json_encode(function_exists('intersoccer_pv_product_permalink') ? intersoccer_pv_product_permalink((int) $product_id) : ''); ?>,
+                returnCoupon: <?php echo wp_json_encode(function_exists('intersoccer_pv_session_coupon_code') ? intersoccer_pv_session_coupon_code() : ''); ?>,
+                returnPreselect: <?php echo wp_json_encode(function_exists('intersoccer_pv_return_preselect_value') ? intersoccer_pv_return_preselect_value((int) $product_id) : ''); ?>,
+                returnAttributes: <?php echo wp_json_encode(function_exists('intersoccer_pv_return_form_attribute_values') ? intersoccer_pv_return_form_attribute_values() : []); ?>,
+                returnCampDays: <?php echo wp_json_encode((function_exists('intersoccer_pv_is_booking_return_request') && intersoccer_pv_is_booking_return_request() && function_exists('intersoccer_pv_request_camp_days')) ? intersoccer_pv_request_camp_days() : []); ?>,
                 latePickupI18n: <?php echo wp_json_encode(function_exists('intersoccer_get_late_pickup_elementor_strings') ? intersoccer_get_late_pickup_elementor_strings() : []); ?>,
                 i18n: $.extend(true, {}, (window.intersoccerCheckout && window.intersoccerCheckout.i18n) || {}, {
                     stash_wait_timeout: <?php echo wp_json_encode(__('Booking data is still saving. Please wait a moment, then try Add to cart again.', 'intersoccer-product-variations')); ?>,
@@ -1090,6 +1098,65 @@ $intersoccer_elementor_product_page_cb = function () {
                 return !!(map && map[intersoccerPvStashSubmitWaitGuardKey()]);
             }
 
+            function intersoccerPvWaitMapHolds(productId) {
+                var map = window.intersoccerPvStashSubmitWaitInProgress;
+                if (!map) {
+                    return false;
+                }
+                var specific = productId !== undefined && productId !== null && productId !== '' && String(productId) !== 'unknown';
+                if (specific) {
+                    return !!map[String(productId)];
+                }
+                for (var key in map) {
+                    if (Object.prototype.hasOwnProperty.call(map, key) && map[key]) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            function intersoccerPvAddToCartButtonStampedForWait($buttons) {
+                var stamped = false;
+                $buttons.each(function () {
+                    if ($(this).data('intersoccerPvPreStashWaitDisabled') !== undefined) {
+                        stamped = true;
+                        return false;
+                    }
+                });
+                return stamped;
+            }
+
+            // While the pending-save wait is holding the button, remember the requested
+            // enabled state and keep the disabled attribute plus the disabled class.
+            // Returns true when the caller must not apply that state yet.
+            function intersoccerPvKeepAddToCartDisabledDuringWait($buttons, enabled, productId) {
+                if (!$buttons || !$buttons.length || !intersoccerPvAddToCartButtonStampedForWait($buttons)) {
+                    return false;
+                }
+                var waiting = (arguments.length < 3)
+                    ? intersoccerPvIsStashSubmitWaitInProgress()
+                    : intersoccerPvWaitMapHolds(productId);
+                if (!waiting && arguments.length >= 3 && intersoccerPvWaitMapHolds(undefined)) {
+                    waiting = true;
+                }
+                if (!waiting) {
+                    return false;
+                }
+                $buttons.each(function () {
+                    var $btn = $(this);
+                    if ($btn.data('intersoccerPvPreStashWaitDisabled') === undefined) {
+                        return;
+                    }
+                    $btn.data('intersoccerPvPreStashWaitDisabled', !enabled);
+                    $btn.data('intersoccerPvPreStashWaitHadDisabledClass', !enabled);
+                    $btn.prop('disabled', true).attr('disabled', 'disabled').addClass('disabled');
+                });
+                return true;
+            }
+            if (!window.intersoccerPvKeepAddToCartDisabledDuringWait) {
+                window.intersoccerPvKeepAddToCartDisabledDuringWait = intersoccerPvKeepAddToCartDisabledDuringWait;
+            }
+
             function intersoccerPvRestoreStashSubmitWaitButtons($form) {
                 if (!$form || !$form.length) {
                     return;
@@ -1101,7 +1168,12 @@ $intersoccer_elementor_product_page_cb = function () {
                     }
                     var wasDisabled = $btn.data('intersoccerPvPreStashWaitDisabled');
                     var hadDisabledClass = $btn.data('intersoccerPvPreStashWaitHadDisabledClass');
-                    $btn.prop('disabled', wasDisabled);
+                    $btn.prop('disabled', !!wasDisabled);
+                    if (wasDisabled) {
+                        $btn.attr('disabled', 'disabled');
+                    } else {
+                        $btn.removeAttr('disabled');
+                    }
                     if (hadDisabledClass) {
                         $btn.addClass('disabled');
                     } else {
@@ -1126,7 +1198,7 @@ $intersoccer_elementor_product_page_cb = function () {
                                 $btn.data('intersoccerPvPreStashWaitDisabled', $btn.prop('disabled'));
                                 $btn.data('intersoccerPvPreStashWaitHadDisabledClass', $btn.hasClass('disabled'));
                             }
-                            $btn.prop('disabled', true).addClass('disabled');
+                            $btn.prop('disabled', true).attr('disabled', 'disabled').addClass('disabled');
                         });
                     }
                 } else {
@@ -1196,7 +1268,7 @@ $intersoccer_elementor_product_page_cb = function () {
                     } else {
                         $('body').prepend($notice);
                     }
-                    $target.find('button.single_add_to_cart_button, input[type="submit"][name="add-to-cart"]').prop('disabled', false).removeClass('disabled');
+                    $target.find('button.single_add_to_cart_button, input[type="submit"][name="add-to-cart"]').prop('disabled', false).removeAttr('disabled').removeClass('disabled');
                 };
             }
             if (!window.intersoccerPvWaitForProductPageStashAjax) {
@@ -1571,6 +1643,28 @@ $intersoccer_elementor_product_page_cb = function () {
                                             style: 'display: none;'
                                         }).text(intersoccerPlayerI18n.selectAttendeeToAdd)
                                     );
+                                    if (intersoccerPlayerI18n.addAnotherChildHtml) {
+                                        $playerContent.append(intersoccerPlayerI18n.addAnotherChildHtml);
+                                    }
+
+                                    var returnPreselect = (window.intersoccerCheckout && window.intersoccerCheckout.returnPreselect) ? String(window.intersoccerCheckout.returnPreselect) : '';
+                                    var onBookingReturn = false;
+                                    try {
+                                        onBookingReturn = new URLSearchParams(window.location.search).get('bf_return') === '1';
+                                    } catch (returnFlagError) {
+                                        onBookingReturn = false;
+                                    }
+                                    if (onBookingReturn && returnPreselect && !intersoccerPlayerIndexChosen(preservedPlayer) && response.data.players.length === 1) {
+                                        var returnOptionMatches = false;
+                                        $select.find('option').each(function () {
+                                            if (String(this.value) === returnPreselect) {
+                                                returnOptionMatches = true;
+                                            }
+                                        });
+                                        if (returnOptionMatches) {
+                                            preservedPlayer = returnPreselect;
+                                        }
+                                    }
 
                                     if (intersoccerPlayerIndexChosen(preservedPlayer)) {
                                         $select.val(String(preservedPlayer));
@@ -1777,6 +1871,9 @@ $intersoccer_elementor_product_page_cb = function () {
 
                     var lastCampDayChangeTime = 0;
                     $dayCheckboxes.find('input.intersoccer-day-checkbox').off('change click').on('change click', function(e) {
+                        if (!window.intersoccerPvApplyingReturnDays) {
+                            window.intersoccerPvReturnDaysTouched = true;
+                        }
                         var now = Date.now();
                         if (now - lastCampDayChangeTime < 100) {
                             return;
@@ -2219,11 +2316,7 @@ $intersoccer_elementor_product_page_cb = function () {
                     });
                 }
                 var hasPlayer = intersoccerPlayerIndexChosen(playerId);
-                // Apple Pay / Google Pay: show only once a player is chosen (index 0 is valid, #79).
-                if (intersoccerPvExpressGated) {
-                    $(document.body).toggleClass(intersoccerPvExpressGateClass, !hasPlayer);
-                }
-                
+
                 // For variable products, also check if variation is selected (variation may live on a different form.cart than layout)
                 var variationIdResolved = '';
                 var variationSelected = true;
@@ -2259,8 +2352,50 @@ $intersoccer_elementor_product_page_cb = function () {
                     daysSelected = selectedDaysCount > 0;
                 }
                 
-                // Enable button only if player is selected AND (for variable products: variation is selected) AND (for single-day bookings: days are selected)
-                var shouldEnable = hasPlayer && variationSelected && daysSelected;
+                // WooCommerce leaves wc-variation-selection-needed on the button until the
+                // variation slide finishes (about 300ms after variation_id is set). The
+                // submit guard treats that class as "not ready", so the button must stay
+                // disabled until the class is gone. Otherwise a click looks enabled and is ignored.
+                var wooSelectionPending = false;
+                if (variationSelected) {
+                    var $choiceButtons = $button;
+                    $('form').not('.search_form').each(function () {
+                        var $tf = $(this);
+                        if (!intersoccerPvFormIsForThisProduct($tf)) {
+                            return;
+                        }
+                        $choiceButtons = $choiceButtons.add($tf.find('button.single_add_to_cart_button, input[type="submit"][name="add-to-cart"]'));
+                    });
+                    wooSelectionPending = $choiceButtons.filter('.wc-variation-selection-needed').length > 0;
+                }
+                var readyForCart = hasPlayer && variationSelected && daysSelected;
+                var shouldEnable = readyForCart && !wooSelectionPending;
+                if (readyForCart && wooSelectionPending && !$layoutForm.data('intersoccerPvWooSelectionTimer')) {
+                    var watchedVariationId = variationIdResolved;
+                    $layoutForm.data('intersoccerPvWooSelectionTimer', setTimeout(function () {
+                        $layoutForm.removeData('intersoccerPvWooSelectionTimer');
+                        var currentVariationId = $layoutForm.find('input[name="variation_id"]').val() || '';
+                        if (String(currentVariationId) !== String(watchedVariationId) || !currentVariationId || currentVariationId === '0') {
+                            intersoccerPvDispatchUpdateButtonState();
+                            return;
+                        }
+                        $button.removeClass('wc-variation-selection-needed');
+                        $('form').not('.search_form').each(function () {
+                            var $tf = $(this);
+                            if (!intersoccerPvFormIsForThisProduct($tf)) {
+                                return;
+                            }
+                            $tf.find('button.single_add_to_cart_button, input[type="submit"][name="add-to-cart"]').removeClass('wc-variation-selection-needed');
+                        });
+                        intersoccerPvDispatchUpdateButtonState();
+                    }, 350));
+                }
+                // Express pay uses the same readiness as Buy now, including a picked day
+                // on per-day camps and the short wait until the variation class clears.
+                // The cart-has-programs class is left alone.
+                if (intersoccerPvExpressGated) {
+                    $(document.body).toggleClass(intersoccerPvExpressGateClass, !shouldEnable);
+                }
                 
                 // Manage notifications based on what's missing (scope to this product's player row)
                 var $attendeeNotification = $playerSel.closest('.intersoccer-player-selection').find('.intersoccer-attendee-notification');
@@ -2271,13 +2406,17 @@ $intersoccer_elementor_product_page_cb = function () {
                 var isSingleDayBooking = typeof window.intersoccerIsSingleDayBookingType === 'function' && window.intersoccerIsSingleDayBookingType(bookingType);
                 
                 if (shouldEnable) {
-                    $button.prop('disabled', false).removeClass('disabled');
+                    if (!intersoccerPvKeepAddToCartDisabledDuringWait($button, true)) {
+                        $button.prop('disabled', false).removeClass('disabled');
+                    }
                     intersoccerPvHideNotice($attendeeNotification);
                     if (!isSubmitting) {
                         intersoccerPvHideNotice($dayNotification);
                     }
                 } else {
-                    $button.prop('disabled', true).addClass('disabled');
+                    if (!intersoccerPvKeepAddToCartDisabledDuringWait($button, false)) {
+                        $button.prop('disabled', true).addClass('disabled');
+                    }
                     
                     // Don't show notifications if form is being submitted
                     if (isSubmitting) {
@@ -2305,11 +2444,15 @@ $intersoccer_elementor_product_page_cb = function () {
                     if (!intersoccerPvFormIsForThisProduct($tf)) {
                         return;
                     }
-                    $tf.find('button.single_add_to_cart_button, input[type="submit"][name="add-to-cart"]').prop('disabled', !shouldEnable);
+                    var $targets = $tf.find('button.single_add_to_cart_button, input[type="submit"][name="add-to-cart"]');
+                    if (intersoccerPvKeepAddToCartDisabledDuringWait($targets, shouldEnable)) {
+                        return;
+                    }
+                    $targets.prop('disabled', !shouldEnable);
                     if (!shouldEnable) {
-                        $tf.find('button.single_add_to_cart_button, input[type="submit"][name="add-to-cart"]').addClass('disabled');
+                        $targets.addClass('disabled');
                     } else {
-                        $tf.find('button.single_add_to_cart_button, input[type="submit"][name="add-to-cart"]').removeClass('disabled');
+                        $targets.removeClass('disabled');
                     }
                 });
             });
@@ -2331,7 +2474,12 @@ $intersoccer_elementor_product_page_cb = function () {
 
             function intersoccerPvValidateCampCourseProductForm($productForm) {
                 var $submitButton = $productForm.find('button.single_add_to_cart_button, input[type="submit"][name="add-to-cart"]');
-                if ($submitButton.length && ($submitButton.prop('disabled') || $submitButton.hasClass('disabled') || $submitButton.hasClass('wc-variation-selection-needed'))) {
+                var buttonHeld = $submitButton.prop('disabled') || $submitButton.hasClass('disabled');
+                var wooSelectionClass = $submitButton.hasClass('wc-variation-selection-needed');
+                if ($submitButton.length && (buttonHeld || wooSelectionClass)) {
+                    if (!buttonHeld && wooSelectionClass) {
+                        alert('<?php echo esc_js(__('Please select a variation.', 'intersoccer-product-variations')); ?>');
+                    }
                     debug('InterSoccer: ❌ Validation failed - submit button is disabled');
                     return false;
                 }
@@ -2985,10 +3133,23 @@ $intersoccer_elementor_product_page_cb = function () {
                 lastVariation = null;
                 lastVariationId = 0;
 
-                // Hide day selection when variation is reset
+                // Hide day selection when variation is reset.
+                // A booking-return visit keeps its camp days until the parent changes them.
                 $daySelection.hide();
                 $form.find('input[name="camp_days[]"]').remove();
-                selectedDays = [];
+                if (!window.intersoccerPvReturnDaysTouched && window.intersoccerPvReturnCampDays && window.intersoccerPvReturnCampDays.length) {
+                    selectedDays = window.intersoccerPvReturnCampDays.slice();
+                    selectedDays.forEach(function (day) {
+                        $form.append($('<input>', {
+                            type: 'hidden',
+                            name: 'camp_days[]',
+                            value: day,
+                            'class': 'intersoccer-camp-day-input'
+                        }));
+                    });
+                } else {
+                    selectedDays = [];
+                }
 
                 // Course info container removed from top of page (no longer needed)
 
@@ -2999,6 +3160,13 @@ $intersoccer_elementor_product_page_cb = function () {
             $form.find('input[name="variation_id"]').on('change', function() {
                 var variationId = $(this).val();
                 debug('InterSoccer: Variation ID changed to:', variationId);
+                intersoccerPvDispatchUpdateButtonState();
+            });
+
+            // Woo removes wc-variation-selection-needed on show_variation, which can be
+            // later than the variation_id change. Refresh then so Buy now enables only
+            // once the submit guard will accept the click.
+            $form.on('show_variation.intersoccerPvBuyNow', function () {
                 intersoccerPvDispatchUpdateButtonState();
             });
 
@@ -3249,6 +3417,9 @@ $intersoccer_elementor_product_page_cb = function () {
             
             // Handle day checkbox changes
             $form.on('change', '.intersoccer-day-checkbox', function() {
+                if (!window.intersoccerPvApplyingReturnDays) {
+                    window.intersoccerPvReturnDaysTouched = true;
+                }
                 debug('InterSoccer: Day checkbox changed');
                 
                 // Set flag to prevent found_variation handler from also calling updateCampPrice

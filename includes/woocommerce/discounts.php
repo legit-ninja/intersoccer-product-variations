@@ -668,6 +668,21 @@ function intersoccer_extract_camp_items_from_order($order) {
         if ($season !== '' && function_exists('intersoccer_discount_normalize_season_key')) {
             $season = (string) intersoccer_discount_normalize_season_key($season);
         }
+        // Order-item Season / attribute meta, then a legacy season word in the camp term.
+        // New-style terms have no season word, so an empty season field stays empty.
+        if ($season === '') {
+            $season = intersoccer_resolve_camp_season_for_week_identity(array(
+                (string) ($item->get_meta('Season') ?: ''),
+                (string) ($item->get_meta('attribute_pa_program-season') ?: ''),
+                (string) ($item->get_meta('pa_program-season') ?: ''),
+            ), '');
+            if ($season !== '' && function_exists('intersoccer_discount_normalize_season_key')) {
+                $season = (string) intersoccer_discount_normalize_season_key($season);
+            }
+        }
+        if ($season === '') {
+            $season = intersoccer_legacy_season_token_from_camp_terms($camp_terms);
+        }
 
         $camp_items[] = [
             'order_id' => $order->get_id(),
@@ -680,6 +695,7 @@ function intersoccer_extract_camp_items_from_order($order) {
             'camp_terms' => $camp_terms,
             'booking_type' => $booking_type,
             'week_number' => $week_number,
+            'week_identity' => intersoccer_discount_camp_week_identity($season, $week_number),
             'season' => $season,
             'line_total' => intersoccer_discount_order_item_line_total($item),
             'quantity' => $item->get_quantity(),
@@ -703,12 +719,89 @@ function intersoccer_parse_camp_week_from_terms($camp_terms) {
         return null;
     }
 
-    // Slug: summer-week-2-june-24-... or display label: "Summer Week 2: July 1-5 (5 days)"
+    // Slug: summer-week-2-june-24-... or week-1-march-22-25-4-days[-camps]
+    // Label: "Summer Week 2: July 1-5 (5 days)" or "Week 1: March 22-25 (4 days camps)"
     if (preg_match('/week[\s\-]+(\d+)/i', (string) $camp_terms, $matches)) {
         return intval($matches[1]);
     }
 
     return null;
+}
+
+/**
+ * Season word baked into a legacy camp term, if any.
+ *
+ * Old slugs look like `summer-week-2-...` and old labels like `Summer Week 2: ...`.
+ * New-style `week-1-...` / `Week 1: ...` terms have no season and return empty.
+ *
+ * @param string $camp_terms Camp term slug or label.
+ * @return string
+ */
+function intersoccer_legacy_season_token_from_camp_terms($camp_terms) {
+    $raw = trim((string) $camp_terms);
+    if ($raw === '') {
+        return '';
+    }
+
+    if (preg_match('/(?:week|woche|semaine)\s+\d+\s*:/iu', $raw, $label_match, PREG_OFFSET_CAPTURE)) {
+        $prefix = trim(substr($raw, 0, (int) $label_match[0][1]));
+        $prefix = trim($prefix, " \t:-");
+        return $prefix;
+    }
+
+    if (preg_match('/(?:^|[\s])([\p{L}\p{N}]+)-(?:week|woche|semaine)-\d+\b/iu', $raw, $slug_match)) {
+        $token = (string) $slug_match[1];
+        if (!preg_match('/^(?:week|woche|semaine)$/iu', $token)) {
+            return $token;
+        }
+    }
+
+    return '';
+}
+
+/**
+ * First non-empty season field, otherwise the legacy camp-term season word.
+ *
+ * Pass candidates in priority order: pa_program-season / discount season key,
+ * then order-item Season and attribute meta. Camp-term text is used only when
+ * every candidate is empty.
+ *
+ * @param array|string $season_candidates Season field value or list of values.
+ * @param string       $camp_terms        Camp term slug or label.
+ * @return string
+ */
+function intersoccer_resolve_camp_season_for_week_identity($season_candidates, $camp_terms = '') {
+    if (!is_array($season_candidates)) {
+        $season_candidates = array($season_candidates);
+    }
+    foreach ($season_candidates as $candidate) {
+        $candidate = trim((string) $candidate);
+        if ($candidate !== '') {
+            return $candidate;
+        }
+    }
+    return intersoccer_legacy_season_token_from_camp_terms($camp_terms);
+}
+
+/**
+ * Discount week identity: season field + week number.
+ *
+ * The season is the resolved program season, not a season word parsed out of a
+ * new-style camp term (those terms have none). Empty when the week is unknown.
+ *
+ * @param string    $season      Resolved season label or key.
+ * @param int|null  $week_number Week index.
+ * @return string
+ */
+function intersoccer_discount_camp_week_identity($season, $week_number) {
+    if ($week_number === null || $week_number === '' || !is_numeric($week_number)) {
+        return '';
+    }
+    $week = (int) $week_number;
+    if ($week <= 0) {
+        return '';
+    }
+    return strtolower(trim((string) $season)) . '|' . $week;
 }
 
 /**
@@ -1702,6 +1795,36 @@ add_action('woocommerce_before_calculate_totals', function($cart) {
     }
 }, 5);
 
+if (!function_exists('intersoccer_combo_discounts_skipped_for_coupons')) {
+    /**
+     * Sibling, same-season, and progressive-week rates must not run.
+     *
+     * An applied URL coupon always skips those rates. A coupon typed into the
+     * cart follows intersoccer_disable_sibling_discount_with_coupons (default off).
+     * Campaign-offer codes stay on that option and are not treated as URL coupons
+     * unless they were applied from a URL.
+     *
+     * @param object|null $cart
+     * @return bool
+     */
+    function intersoccer_combo_discounts_skipped_for_coupons($cart) {
+        if (function_exists('intersoccer_cart_has_applied_url_coupon') && intersoccer_cart_has_applied_url_coupon($cart)) {
+            return true;
+        }
+
+        $disable_with_coupons = get_option('intersoccer_disable_sibling_discount_with_coupons', false);
+        if (!$disable_with_coupons || !is_object($cart) || !($cart instanceof WC_Cart)) {
+            return false;
+        }
+
+        $has_coupons = function_exists('intersoccer_cart_has_non_campaign_coupons')
+            ? intersoccer_cart_has_non_campaign_coupons($cart)
+            : !empty($cart->get_applied_coupons());
+
+        return (bool) $has_coupons;
+    }
+}
+
 /**
  * Apply InterSoccer discounts to cart
  */
@@ -1718,6 +1841,13 @@ function intersoccer_apply_combo_discounts_to_items($cart) {
     // Reset all items to base price
     foreach ($cart->get_cart() as $cart_item_key => $cart_item) {
         if (isset($cart_item['base_price'])) {
+            if (function_exists('intersoccer_locked_course_cart_item_price')) {
+                $locked_price = intersoccer_locked_course_cart_item_price($cart_item);
+                if ($locked_price !== false) {
+                    $cart_item['base_price'] = $locked_price;
+                    $cart->cart_contents[$cart_item_key]['base_price'] = $locked_price;
+                }
+            }
             $cart_item['data']->set_price((float) $cart_item['base_price']);
             $cart->cart_contents[$cart_item_key]['discount_note'] = '';
             $cart->cart_contents[$cart_item_key]['discount_amount'] = 0;
@@ -1729,17 +1859,10 @@ function intersoccer_apply_combo_discounts_to_items($cart) {
 
     // Check if sibling discounts should be disabled when coupons are applied.
     // Campaign offer codes are PV sources (max+cap), not a reason to skip InterSoccer discounts.
-    $disable_with_coupons = get_option('intersoccer_disable_sibling_discount_with_coupons', false);
-    $has_coupons = false;
-    
-    if ($disable_with_coupons && $cart instanceof WC_Cart) {
-        $has_coupons = function_exists('intersoccer_cart_has_non_campaign_coupons')
-            ? intersoccer_cart_has_non_campaign_coupons($cart)
-            : !empty($cart->get_applied_coupons());
-        
-        if ($has_coupons && defined('WP_DEBUG') && WP_DEBUG) {
-            intersoccer_debug('InterSoccer: Sibling discounts disabled - non-campaign coupons detected');
-        }
+    // An applied URL coupon skips these rates whatever intersoccer_disable_sibling_discount_with_coupons says.
+    $skip_combo_discounts = intersoccer_combo_discounts_skipped_for_coupons($cart);
+    if ($skip_combo_discounts && defined('WP_DEBUG') && WP_DEBUG) {
+        intersoccer_debug('InterSoccer: Sibling discounts disabled - non-campaign coupons detected');
     }
 
     $context = intersoccer_build_cart_context($cart->get_cart());
@@ -1747,8 +1870,8 @@ function intersoccer_apply_combo_discounts_to_items($cart) {
     // Get active discount rates (only includes active rules)
     $discount_rates = intersoccer_get_discount_rates();
 
-    // Apply Camp Multi-Child Discounts (skip if coupons are applied and option is enabled)
-    if (!$has_coupons || !$disable_with_coupons) {
+    // Apply Camp Multi-Child and progressive-week discounts (skipped for an applied URL coupon, or when the coupon option is on)
+    if (!$skip_combo_discounts) {
         // Check if camp sibling discounts are enabled
         $camp_2nd_rate = $discount_rates['camp']['2nd_child'] ?? null;
         $camp_3rd_rate = $discount_rates['camp']['3rd_plus_child'] ?? null;
@@ -1919,8 +2042,8 @@ function intersoccer_apply_combo_discounts_to_items($cart) {
     } // End camp multi-child discount check
 
     // Similar logic for Course Multi-Child
-    // Skip if coupons are applied and option is enabled
-    if (!$has_coupons || !$disable_with_coupons) {
+    // Skipped for an applied URL coupon, or when the coupon option is on
+    if (!$skip_combo_discounts) {
         // Check if course sibling discounts are enabled
         $course_2nd_rate = $discount_rates['course']['2nd_child'] ?? null;
         $course_3rd_rate = $discount_rates['course']['3rd_plus_child'] ?? null;
@@ -1980,8 +2103,8 @@ function intersoccer_apply_combo_discounts_to_items($cart) {
         }
     } // End course multi-child discount check
 
-    // Course Same-Season Same-Child (skip if coupons are applied and option is enabled)
-    if (!$has_coupons || !$disable_with_coupons) {
+    // Course Same-Season Same-Child (skipped for an applied URL coupon, or when the coupon option is on)
+    if (!$skip_combo_discounts) {
         // Check if same-season discount is enabled
         $same_season_rate = $discount_rates['course']['same_season_course'] ?? null;
         
@@ -2012,9 +2135,15 @@ function intersoccer_apply_combo_discounts_to_items($cart) {
                     if (count($items) >= 2) {
                         // Sort items by base price ASC (cheap first full, expensive discount)
                         usort($items, function($a, $b) { return $a['price'] <=> $b['price']; });
-                        // Only discount the second (index 1, which is higher price)
+                        // Locked full-price courses never receive this discount, but they still count
+                        // as a first course so an unlocked later course can still be reduced.
+                        $item = function_exists('intersoccer_same_season_discount_recipient')
+                            ? intersoccer_same_season_discount_recipient($items)
+                            : $items[1];
+                        if (!$item) {
+                            continue;
+                        }
                         $percent = $same_season_rate;  // Use rate from active rule
-                        $item = $items[1];  // Second item
                         $cart_key = $item['cart_key'];
                         if (!isset($cart->cart_contents[$cart_key]['base_price'])) {
                             continue;
@@ -2030,6 +2159,10 @@ function intersoccer_apply_combo_discounts_to_items($cart) {
                     // Case 2: Only 1 course in cart, but check previous orders for retroactive discount
                     elseif (count($items) === 1 && $enable_retroactive) {
                         $item = $items[0];
+                        if (function_exists('intersoccer_course_cart_line_is_full_price_locked')
+                            && intersoccer_course_cart_line_is_full_price_locked($item)) {
+                            continue;
+                        }
                         $parent_product_id = $item['parent_product_id'] ?? null;
                         
                         if (!$parent_product_id) {
@@ -2097,8 +2230,8 @@ function intersoccer_apply_combo_discounts_to_items($cart) {
     } // End same-season discount check
 
     // Apply Tournament Multi-Child Discounts
-    // Skip if coupons are applied and option is enabled
-    if (!$has_coupons || !$disable_with_coupons) {
+    // Skipped for an applied URL coupon, or when the coupon option is on
+    if (!$skip_combo_discounts) {
         // Check if tournament sibling discounts are enabled
         $tournament_2nd_rate = $discount_rates['tournament']['2nd_child'] ?? null;
         $tournament_3rd_rate = $discount_rates['tournament']['3rd_plus_child'] ?? null;
@@ -2244,18 +2377,12 @@ function intersoccer_attach_same_season_discount_note($cart) {
         return;
     }
 
-    // Check if same-season discount should be disabled when coupons are applied
-    $disable_with_coupons = get_option('intersoccer_disable_sibling_discount_with_coupons', false);
-    if ($disable_with_coupons) {
-        $has_foreign = function_exists('intersoccer_cart_has_non_campaign_coupons')
-            ? intersoccer_cart_has_non_campaign_coupons($cart)
-            : !empty($cart->get_applied_coupons());
-        if ($has_foreign) {
-            if (defined('WP_DEBUG') && WP_DEBUG) {
-                intersoccer_debug('InterSoccer: Same-season discount note disabled - non-campaign coupons detected');
-            }
-            return;
+    // Same gate as combo rates: an applied URL coupon always skips; typed coupons follow the option.
+    if (intersoccer_combo_discounts_skipped_for_coupons($cart)) {
+        if (defined('WP_DEBUG') && WP_DEBUG) {
+            intersoccer_debug('InterSoccer: Same-season discount note disabled - non-campaign coupons detected');
         }
+        return;
     }
 
     // Group by season AND assigned attendee (must be same attendee for same season)
@@ -2291,9 +2418,17 @@ function intersoccer_attach_same_season_discount_note($cart) {
             ];
         }
         
+        $price = 0.0;
+        if (isset($cart_item['base_price']) && $cart_item['base_price'] !== '' && $cart_item['base_price'] !== null) {
+            $price = (float) $cart_item['base_price'];
+        } elseif (isset($cart_item['data']) && is_object($cart_item['data']) && method_exists($cart_item['data'], 'get_price')) {
+            $price = (float) $cart_item['data']->get_price();
+        }
+
         $season_attendee_groups[$group_key]['items'][] = [
             'cart_key' => $cart_key,
             'variation_id' => $variation_id,
+            'price' => $price,
         ];
     }
 
@@ -2317,8 +2452,20 @@ function intersoccer_attach_same_season_discount_note($cart) {
             continue;
         }
 
-        // Apply note to second item (index 1)
-        $target = $items[1];
+        // Use the same price order as the totals callback (base_price, else
+        // the current price, cheap first). Then only annotate the line that
+        // actually received the same-season discount.
+        usort($items, function($a, $b) { return $a['price'] <=> $b['price']; });
+        $target = function_exists('intersoccer_same_season_discount_recipient')
+            ? intersoccer_same_season_discount_recipient($items)
+            : $items[1];
+        if (!$target || empty($target['cart_key']) || !isset($cart->cart_contents[$target['cart_key']])) {
+            continue;
+        }
+        $target_row = $cart->cart_contents[$target['cart_key']];
+        if ((float) ($target_row['discount_amount'] ?? 0) <= 0) {
+            continue;
+        }
         $discount_label = sprintf(__('%d%% Same Season Course Discount', 'intersoccer-product-variations'), $same_season_rate * 100);
         $message = intersoccer_get_discount_message(
             'course_same_season',
@@ -2326,11 +2473,9 @@ function intersoccer_attach_same_season_discount_note($cart) {
             $discount_label
         );
 
-        if (!empty($target['cart_key']) && isset($cart->cart_contents[$target['cart_key']])) {
-            $cart->cart_contents[$target['cart_key']]['discount_note'] = $message;
-            if (defined('WP_DEBUG') && WP_DEBUG) {
-                intersoccer_debug('InterSoccer: Attached same-season discount note to cart item ' . $target['variation_id'] . ' for attendee ' . $group['attendee']);
-            }
+        $cart->cart_contents[$target['cart_key']]['discount_note'] = $message;
+        if (defined('WP_DEBUG') && WP_DEBUG) {
+            intersoccer_debug('InterSoccer: Attached same-season discount note to cart item ' . $target['variation_id'] . ' for attendee ' . $group['attendee']);
         }
     }
 }
@@ -2513,6 +2658,10 @@ function intersoccer_apply_same_season_course_discounts($courses_by_season_child
             // Apply 50% discount to 2nd course (and any additional courses)
             for ($i = 1; $i < count($courses); $i++) {
                 $course = $courses[$i];
+                if (function_exists('intersoccer_course_cart_line_is_full_price_locked')
+                    && intersoccer_course_cart_line_is_full_price_locked($course)) {
+                    continue;
+                }
                 $discount_amount = $course['price'] * $combo_rate;
                 
                 // Enhanced discount label

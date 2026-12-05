@@ -738,7 +738,7 @@ msgid "Year"
 msgstr "Année"
 
 msgid "Course Day"
-msgstr "Jour de cours"
+msgstr "Jour du cours"
 
 msgid "Course Times"
 msgstr "Horaires du cours"
@@ -764,6 +764,9 @@ msgid "Discount Amount"
 msgstr "Montant de la remise"
 
 msgid "Sites InterSoccer"
+msgstr "Sites InterSoccer"
+
+msgid "InterSoccer Venues"
 msgstr "Sites InterSoccer"
 
 msgid "Medical Conditions"
@@ -897,8 +900,8 @@ msgstr "ID de produit invalide."
 #~ "lorsque vous choisissez Jour(s) unique(s)."
 
 # wpml-name: 585f617ecc56b8abba20acfb2e53ce81
-#~ msgid "The number of selected days must match the quantity."
-#~ msgstr "Le nombre de jours sélectionnés doit correspondre à la quantité."
+msgid "The number of selected days must match the quantity."
+msgstr "Le nombre de jours sélectionnés doit correspondre à la quantité."
 
 # wpml-name: 9a7e58ee13cb727cb7c4acc68f4cafe5
 #~ msgid "Settings saved."
@@ -932,7 +935,28 @@ msgstr "Veuillez vous <a href=\"%1$s\">connecter</a> ou vous <a href=\"%2$s\">in
 
 # wpml-name: Please log in or register to select an attendee.
 msgid "Please log in or register to select an attendee."
-msgstr "Veuillez vous connecter ou vous inscrire pour sélectionner un participant."
+msgstr "Connectez-vous ou créez un compte pour sélectionner un participant."
+
+msgid "Log in or create an account to choose your child."
+msgstr "Connectez-vous ou créez un compte pour choisir votre enfant."
+
+msgid "Create account"
+msgstr "Créer un compte"
+
+msgid "Log in"
+msgstr "Se connecter"
+
+msgid "Your choices are saved. Check them and add to cart."
+msgstr "Vos choix sont enregistrés. Vérifiez-les et ajoutez au panier."
+
+msgid "We couldn't keep your choices. Please pick them again."
+msgstr "Nous n'avons pas pu conserver vos choix. Merci de les sélectionner à nouveau."
+
+msgid "Please finish choosing your options to continue."
+msgstr "Veuillez terminer de sélectionner vos options pour continuer."
+
+msgid "Add another child"
+msgstr "Ajouter un autre enfant"
 
 #, php-format
 # wpml-name: No players registered. <a href="%s">Add a player</a>.
@@ -958,6 +982,10 @@ msgstr "Informations médicales : fournies (consulter ou mettre à jour dans Mo
 #, php-format
 msgid "Age at camp start: %d"
 msgstr "Âge au début du camp : %d"
+
+#, php-format
+msgid "Age at course start: %d"
+msgstr "Âge au début du cours : %d"
 
 #, php-format
 msgid "Birth year: %s"
@@ -1025,6 +1053,14 @@ msgstr "Veuillez corriger l'erreur pour continuer."
 msgid "Request failed"
 msgstr "Échec de la requête"
 
+# wpml-name: Please add a phone number to your billing details so we can reach you about this booking.
+msgid "Please add a phone number to your billing details so we can reach you about this booking."
+msgstr "Veuillez ajouter un numéro de téléphone à vos coordonnées de facturation afin que nous puissions vous contacter au sujet de cette réservation."
+
+# wpml-name: Please enter a complete phone number, including the country code (for example +41 79 123 45 67).
+msgid "Please enter a complete phone number, including the country code (for example +41 79 123 45 67)."
+msgstr "Veuillez saisir un numéro de téléphone complet, avec l'indicatif du pays (par exemple +41 79 123 45 67)."
+
 msgid "Remaining Sessions"
 msgstr "Séances restantes"
 
@@ -1040,6 +1076,9 @@ msgstr "Cette séance est réservée aux filles. Le participant sélectionné do
 #. translators: %s: URL to Manage Players
 msgid "This session is for girls only. The selected attendee needs gender set to female in your account. Please update it under <a href=\"%s\">Manage Players</a>."
 msgstr "Cette séance est réservée aux filles. Le participant sélectionné doit avoir le genre « femme » dans votre compte. Veuillez le mettre à jour dans <a href=\"%s\">Gérer les participants</a>."
+
+msgid "This session is for girls only. Please choose a female attendee or pick a different session."
+msgstr "Cette séance est réservée aux filles. Veuillez choisir une participante ou une autre séance."
 
 msgid "%d%% Camp Week %d+ Discount"
 msgstr "%d%% Réduction camp semaine %d+"
@@ -1119,5 +1158,324 @@ msgstr "Inconnu"
 msgid "Winter"
 msgstr "Hiver"
 
+msgid "Winter Courses"
+msgstr "Cours d'hiver"
+
+msgid "Spring/Summer Courses"
+msgstr "Cours printemps-été"
+
+msgid "Easter Camps"
+msgstr "Camps de Pâques"
+
+msgid "Winter Camps"
+msgstr "Camps d'hiver"
+
 msgid "j F Y"
 msgstr "j F Y"
+
+msgid "Please select a variation."
+msgstr "Veuillez sélectionner une variation."
+
+#, php-format
+msgid "Please <a href=\"%s\">log in or register</a> to book this product."
+msgstr "Veuillez <a href=\"%s\">vous connecter ou créer un compte</a> pour réserver ce produit."
+
+msgid "Course Information"
+msgstr "Informations sur le cours"
+
+msgid "InterSoccer Advanced tools: Products & orders"
+msgstr ""
+
+msgid "InterSoccer Advanced tools: Rosters & reports"
+msgstr ""
+
+msgid "Fills empty required camp and course attributes when the registry has a safe default. Existing values are kept. Missing course start date, length, and holidays are listed as needs manual and are not written. An empty attribute that means Any is listed as needs manual unless that attribute is required. Courses that have already started and not finished are skipped. Leave the product ID empty only for a shop-wide run (GLOBAL)."
+msgstr ""
+
+msgid "Seeds camp start, end, and week from the camp-terms label when dates are empty. Overwrite existing dates, or leave the product ID empty, only with GLOBAL. The WP-CLI command dry-runs unless --apply is passed. This screen stays Preview-first."
+msgstr ""
+
+msgid "Course end dates run from Advanced tools."
+msgstr ""
+
+msgid "Refresh Attributes runs from Advanced tools."
+msgstr ""
+
+#, php-format
+msgid "Attribute refresh changes: %d."
+msgstr ""
+
+#, php-format
+msgid "Venue or camp-term changes: %d."
+msgstr ""
+
+msgid "Automated batch"
+msgstr ""
+
+msgid "Lists each order-line field that would change for the statuses and scan limit you choose. Strip deprecated metadata and prune legacy label twins stay off unless you check them. Removing metadata also requires DELETE. This path is shop-wide. Apply is refused above 200 changes."
+msgstr ""
+
+msgid "Order statuses"
+msgstr ""
+
+msgid "Orders to scan"
+msgstr ""
+
+msgid "Strip deprecated metadata"
+msgstr ""
+
+msgid "Prune legacy label twins"
+msgstr ""
+
+msgid "Shows the proposed end date next to the current end date for each course variation. Leave the product ID empty only for a shop-wide run (GLOBAL)."
+msgstr ""
+
+msgid "Repair Venue / Camp Term"
+msgstr ""
+
+msgid "Promotes venue and camp term onto variations and backfills empty values. Leave the product ID empty only for a shop-wide run (GLOBAL)."
+msgstr ""
+
+msgid "Apply parsed dates from camp-terms"
+msgstr ""
+
+msgid "Overwrite existing start dates"
+msgstr ""
+
+msgid "Re-enable late pick up"
+msgstr ""
+
+msgid "Turns late pick up on for full-day variations of one camp. Half-day variations are left off. Enter the camp product ID."
+msgstr ""
+
+msgid "Unknown repair."
+msgstr ""
+
+msgid "Course end dates are unavailable."
+msgstr ""
+
+#, php-format
+msgid "Proposed end date changes: %d."
+msgstr ""
+
+#, php-format
+msgid "Needs manual: %d."
+msgstr ""
+
+msgid "Camp date migration is unavailable."
+msgstr ""
+
+#, php-format
+msgid "Parsed camp date changes: %d."
+msgstr ""
+
+msgid "Enter a camp product ID."
+msgstr ""
+
+msgid "Camp product was not found."
+msgstr ""
+
+#, php-format
+msgid "Late pick up would be enabled on %d variation(s)."
+msgstr ""
+
+msgid "Order metadata repair is unavailable."
+msgstr ""
+
+#, php-format
+msgid "Order-line field changes: %d."
+msgstr ""
+
+#, php-format
+msgid "Apply is refused above %d changes. Narrow the scan. Nothing was written."
+msgstr ""
+
+msgid "Security check failed."
+msgstr ""
+
+msgid "Preview finished. Nothing was written."
+msgstr ""
+
+#, php-format
+msgid "Apply is refused above %d changes."
+msgstr ""
+
+msgid "Unknown action."
+msgstr ""
+
+msgid "Apply is not offered for this tool. No rollback."
+msgstr ""
+
+msgid "The change set no longer matches the Preview. Run Preview again."
+msgstr ""
+
+#, php-format
+msgid "Apply is refused above %d changes. Narrow the scope so the backup can cover every row."
+msgstr ""
+
+msgid "Apply stopped early. The backup is the pre-Apply snapshot. Roll back rows that were written."
+msgstr ""
+
+msgid "Apply finished."
+msgstr ""
+
+msgid "Type APPLY to confirm."
+msgstr ""
+
+msgid "Backup file was not found."
+msgstr ""
+
+#, php-format
+msgid "Rollback restored %1$d rows. Conflicts left untouched: %2$d."
+msgstr ""
+
+msgid "Type APPLY to confirm"
+msgstr ""
+
+msgid "Type GLOBAL for a shop-wide scope"
+msgstr ""
+
+msgid "Type DELETE when Preview removes metadata"
+msgstr ""
+
+msgid "Scan & preview"
+msgstr ""
+
+msgid "Season labels"
+msgstr ""
+
+msgid "Course dates"
+msgstr ""
+
+msgid "Product repairs"
+msgstr ""
+
+msgid "Late pick up"
+msgstr ""
+
+msgid "Preview (dry run)"
+msgstr ""
+
+msgid "Apply"
+msgstr ""
+
+msgid "GLOBAL is required when the product ID is empty, and when parsed dates overwrite existing values."
+msgstr ""
+
+msgid "This tool is shop-wide. Type GLOBAL as well as APPLY."
+msgstr ""
+
+msgid "Apply is not offered. No rollback."
+msgstr ""
+
+msgid "Repairs stay off everyday product screens. Preview lists the fields that would change and writes nothing. Apply asks you to type APPLY. A shop-wide run also asks you to type GLOBAL. Removals also ask you to type DELETE. Apply is refused above 200 changes. The backup is taken before Apply and can roll back rows that still match what Apply wrote, including a partial Apply. Tools marked no rollback are not in the backup list."
+msgstr ""
+
+msgid "Preview rows"
+msgstr ""
+
+msgid "ID"
+msgstr ""
+
+msgid "Before"
+msgstr ""
+
+msgid "After"
+msgstr ""
+
+msgid "Run log"
+msgstr ""
+
+msgid "No repair runs yet."
+msgstr ""
+
+msgid "When"
+msgstr ""
+
+msgid "User"
+msgstr ""
+
+msgid "Tool"
+msgstr ""
+
+msgid "Mode"
+msgstr ""
+
+msgid "Scope"
+msgstr ""
+
+msgid "Changed"
+msgstr ""
+
+msgid "Backup"
+msgstr ""
+
+msgid "Peak memory (MB)"
+msgstr ""
+
+msgid "Backups"
+msgstr ""
+
+msgid "File"
+msgstr ""
+
+msgid "APPLY"
+msgstr ""
+
+msgid "Rollback"
+msgstr ""
+
+msgid "You do not have permission to run repairs."
+msgstr ""
+
+msgid "Run Preview before Apply."
+msgstr ""
+
+msgid "This scope is shop-wide. Type GLOBAL as well as APPLY."
+msgstr ""
+
+msgid "Preview removes metadata. Type DELETE to confirm those removals."
+msgstr ""
+
+msgid "Preview has no changes. Apply was not run."
+msgstr ""
+
+msgid "This repair runs only from Advanced tools."
+msgstr ""
+
+msgid "Late pick up was enabled on %d variation(s)."
+msgstr ""
+
+msgid "Reason: %s"
+msgstr ""
+
+msgid "Backup directory does not exist."
+msgstr ""
+
+msgid ""
+"Apply was aborted because translation records changed. All writes were "
+"undone."
+msgstr ""
+
+msgid ""
+"Apply was aborted because translation records changed. Writes that could be "
+"rolled back were undone; conflicting rows were left as they are."
+msgstr ""
+
+msgid "Course variation %1$s: %2$s."
+msgstr "Variation de cours %1$s : %2$s."
+
+msgid "The start date %1$s does not fall on a %2$s"
+msgstr "La date de début %1$s ne tombe pas un %2$s"
+
+msgid "These holiday dates do not fall on a %1$s or fall outside %2$s to %3$s: %4$s"
+msgstr "Ces dates de congé ne tombent pas un %1$s ou sont en dehors de %2$s à %3$s : %4$s"
+
+msgid "These holiday dates do not fall on a %1$s: %2$s"
+msgstr "Ces dates de congé ne tombent pas un %1$s : %2$s"
+
+#, php-format
+msgid "and %d more variation with a schedule warning."
+msgid_plural "and %d more variations with schedule warnings."
+msgstr[0] "et %d variation supplémentaire avec un avertissement d'horaire."
+msgstr[1] "et %d variations supplémentaires avec des avertissements d'horaire."

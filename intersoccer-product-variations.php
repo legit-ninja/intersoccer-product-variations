@@ -3,7 +3,7 @@
  * Plugin Name: InterSoccer Product Variations
  * Description: Enhanced WooCommerce product variations with dynamic pricing, AJAX updates, and Elementor integration for InterSoccer camps and courses.
  * Author: Jeremy Lee
- * Version: 2.11.4
+ * Version: 2.12.4
  * License: GPL v2 or later
  * Text Domain: intersoccer-product-variations
  * Domain Path: /languages
@@ -324,6 +324,10 @@ add_action('init', function () {
             'Autumn',
             'Spring',
             'Winter',
+            'Winter Courses',
+            'Spring/Summer Courses',
+            'Easter Camps',
+            'Winter Camps',
             'Male',
             'Female',
             'Other',
@@ -347,6 +351,7 @@ add_action('init', function () {
             'Manage Players',
             'Medical information: provided (view or update in My Account).',
             'Age at camp start: %d',
+            'Age at course start: %d',
             'Birth year: %s',
             'Select Days',
             'Please select at least one day.',
@@ -384,6 +389,7 @@ add_action('init', function () {
             'Booking details',
             'Assigned Attendee',
             'Sites InterSoccer',
+            'InterSoccer Venues',
             'Medical Conditions',
             'Days Selected',
             'Season',
@@ -411,9 +417,14 @@ $includes = [
     'includes/woocommerce/attribute-sync.php',
     'includes/woocommerce/attribute-admin.php',
     'includes/woocommerce/order-meta-contract.php',
+    'includes/woocommerce/repair-contract.php',
+    'includes/woocommerce/advanced-tools-admin.php',
+    'includes/woocommerce/order-season-label-repair.php',
+    'includes/woocommerce/order-course-date-repair.php',
     'includes/woocommerce/attribute-enforcement.php',
     'includes/woocommerce/admin-ui.php',
     'includes/woocommerce/pm-wpml-sync.php',
+    'includes/woocommerce/admin-date-format.php',
     'includes/woocommerce/program-manager.php',
     'includes/woocommerce/product-types.php',
     'includes/woocommerce/product-course.php',
@@ -424,6 +435,8 @@ $includes = [
     'includes/woocommerce/campaign-offers-admin.php',
     'includes/woocommerce/campaign-checkout-field.php',
     'includes/woocommerce/campaign-leads.php',
+    'includes/woocommerce/url-coupon.php',
+    'includes/woocommerce/booking-return.php',
     'includes/woocommerce/discounts.php',
     'includes/woocommerce/cart-calculations.php',
     'includes/woocommerce/express-checkout-player-gate.php',
@@ -437,7 +450,6 @@ $includes = [
     'includes/ajax-handlers.php',
     'includes/woocommerce/late-pickup-settings.php',
     'includes/woocommerce/late-pickup.php',
-    'utils/fix-course-holidays.php',
 ];
 
 foreach ($includes as $file) {
@@ -477,6 +489,11 @@ add_action('wp_enqueue_scripts', function () {
                 'server_time' => current_time('c'),
                 'nonce_refresh_url' => admin_url('admin-ajax.php?action=intersoccer_refresh_nonce'),
                 'manage_players_url' => function_exists('intersoccer_pv_manage_players_url') ? intersoccer_pv_manage_players_url() : '',
+                'productPermalink' => (function_exists('intersoccer_pv_product_permalink') && function_exists('get_queried_object_id')) ? intersoccer_pv_product_permalink((int) get_queried_object_id()) : '',
+                'returnCoupon' => function_exists('intersoccer_pv_session_coupon_code') ? intersoccer_pv_session_coupon_code() : '',
+                'returnPreselect' => (function_exists('intersoccer_pv_return_preselect_value') && function_exists('get_queried_object_id')) ? intersoccer_pv_return_preselect_value((int) get_queried_object_id()) : '',
+                'returnAttributes' => function_exists('intersoccer_pv_return_form_attribute_values') ? intersoccer_pv_return_form_attribute_values() : [],
+                'returnCampDays' => (function_exists('intersoccer_pv_is_booking_return_request') && intersoccer_pv_is_booking_return_request() && function_exists('intersoccer_pv_request_camp_days')) ? intersoccer_pv_request_camp_days() : [],
                 'i18n' => [
                     'start_date' => __('Start Date', 'intersoccer-product-variations'),
                     'end_date' => __('End Date', 'intersoccer-product-variations'),
@@ -533,6 +550,17 @@ add_action('wp_enqueue_scripts', function () {
             INTERSOCCER_PRODUCT_VARIATIONS_PLUGIN_URL . 'css/styles.css',
             [],
             $styles_ver
+        );
+    }
+    if ($on_product || $on_embedded_product) {
+        $return_script = INTERSOCCER_PRODUCT_VARIATIONS_PLUGIN_DIR . 'js/booking-return.js';
+        $return_ver = file_exists($return_script) ? (string) filemtime($return_script) : '1';
+        wp_enqueue_script(
+            'intersoccer-booking-return',
+            INTERSOCCER_PRODUCT_VARIATIONS_PLUGIN_URL . 'js/booking-return.js',
+            ['jquery'],
+            $return_ver,
+            true
         );
     }
     if ($on_checkout || $on_cart) {

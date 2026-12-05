@@ -7,6 +7,13 @@
 
 defined('ABSPATH') or die('No script kiddies please!');
 
+if (!function_exists('intersoccer_admin_parse_date')) {
+    $intersoccer_admin_date_format = __DIR__ . '/woocommerce/admin-date-format.php';
+    if (file_exists($intersoccer_admin_date_format)) {
+        require_once $intersoccer_admin_date_format;
+    }
+}
+
 function calculate_course_end_date($variation_id, $start_date, $total_weeks, $holidays, $course_days) {
     if (empty($start_date) || $total_weeks < 1 || empty($course_days)) return ''; // Invalid, log error
 
@@ -67,12 +74,18 @@ function intersoccer_add_course_variation_fields($loop, $variation_data, $variat
         return;
     }
 
+    $stored_start = get_post_meta($variation_id, '_course_start_date', true);
     woocommerce_wp_text_input([
         'id' => '_course_start_date[' . $loop . ']',
-        'label' => __('Course Start Date (MM-DD-YYYY)', 'intersoccer-product-variations'),
-        'value' => get_post_meta($variation_id, '_course_start_date', true),
+        'label' => __('Course Start Date (DD/MM/YYYY)', 'intersoccer-product-variations'),
+        'value' => function_exists('intersoccer_admin_format_date') ? intersoccer_admin_format_date($stored_start) : $stored_start,
         'wrapper_class' => 'form-row form-row-full',
-        'type' => 'date',
+        'class' => 'intersoccer-admin-date',
+        'type' => 'text',
+        'placeholder' => function_exists('intersoccer_admin_date_placeholder') ? intersoccer_admin_date_placeholder() : 'DD/MM/YYYY',
+        'description' => __('Use day/month/year, for example 06/03/2027 for 6 March 2027.', 'intersoccer-product-variations'),
+        'desc_tip' => true,
+        'custom_attributes' => ['autocomplete' => 'off'],
     ]);
 
     woocommerce_wp_text_input([
@@ -95,15 +108,29 @@ function intersoccer_add_course_variation_fields($loop, $variation_data, $variat
         'custom_attributes' => ['step' => '0.01', 'min' => 0],
     ]);
 
+    woocommerce_wp_checkbox([
+        'id' => '_course_lock_full_price[' . $loop . ']',
+        'label' => __('Charge the full course price (do not reduce the price for a late start)', 'intersoccer-product-variations'),
+        'description' => __('When ticked, customers pay the full course price even after the course has started. Session Rate is ignored, and the same-season discount is not applied to this course. Saved on the French and German copies too.', 'intersoccer-product-variations'),
+        'desc_tip' => true,
+        'value' => (function_exists('intersoccer_course_price_is_locked') ? intersoccer_course_price_is_locked($variation_id) : get_post_meta($variation_id, '_course_lock_full_price', true) === 'yes') ? 'yes' : 'no',
+        'cbvalue' => 'yes',
+        'wrapper_class' => 'form-row form-row-full',
+    ]);
+
+    echo '<p class="form-row form-row-full intersoccer-lock-full-price-warning" style="margin: 0 0 12px; padding: 8px 10px; border-left: 4px solid #dba617; background: #fcf9e8;">';
+    echo esc_html__('Warning: when this is ticked, the course ignores late-start price reductions and does not get the same-season discount. A course with 0 sessions left is still charged in full.', 'intersoccer-product-variations');
+    echo '</p>';
+
     // Holiday dates repeater
     $holiday_dates = get_post_meta($variation_id, '_course_holiday_dates', true) ?: [];
     ?>
     <div class="form-row form-row-full">
-        <label><?php esc_html_e('Holiday/Skip Dates', 'intersoccer-product-variations'); ?></label>
+        <label><?php esc_html_e('Holiday/Skip Dates (DD/MM/YYYY)', 'intersoccer-product-variations'); ?></label>
         <div id="intersoccer-holiday-dates-container-<?php echo esc_attr($loop); ?>">
             <?php foreach ($holiday_dates as $index => $date) : ?>
                 <div class="intersoccer-holiday-row" style="margin-bottom: 10px;">
-                    <input type="date" name="intersoccer_holiday_dates[<?php echo esc_attr($loop); ?>][<?php echo esc_attr($index); ?>]" value="<?php echo esc_attr($date); ?>" style="margin-right: 10px;">
+                    <input type="text" class="intersoccer-admin-date" name="intersoccer_holiday_dates[<?php echo esc_attr($loop); ?>][<?php echo esc_attr($index); ?>]" value="<?php echo esc_attr(function_exists('intersoccer_admin_format_date') ? intersoccer_admin_format_date($date) : $date); ?>" placeholder="<?php echo esc_attr(function_exists('intersoccer_admin_date_placeholder') ? intersoccer_admin_date_placeholder() : 'DD/MM/YYYY'); ?>" autocomplete="off" style="margin-right: 10px;">
                     <button type="button" class="button intersoccer-remove-holiday" data-variation-loop="<?php echo esc_attr($loop); ?>"><?php esc_html_e('Remove', 'intersoccer-product-variations'); ?></button>
                 </div>
             <?php endforeach; ?>
@@ -123,11 +150,14 @@ function intersoccer_add_course_variation_fields($loop, $variation_data, $variat
                 var index = holidayIndices[loop] || 0;
                 $('#intersoccer-holiday-dates-container-' + loop).append(`
                     <div class="intersoccer-holiday-row" style="margin-bottom: 10px;">
-                        <input type="date" name="intersoccer_holiday_dates[${loop}][${index}]" style="margin-right: 10px;">
+                        <input type="text" class="intersoccer-admin-date" name="intersoccer_holiday_dates[${loop}][${index}]" placeholder="DD/MM/YYYY" autocomplete="off" style="margin-right: 10px;">
                         <button type="button" class="button intersoccer-remove-holiday" data-variation-loop="${loop}"><?php esc_html_e('Remove', 'intersoccer-product-variations'); ?></button>
                     </div>
                 `);
                 holidayIndices[loop] = index + 1;
+                if (window.InterSoccerAdminDate && typeof window.InterSoccerAdminDate.initInputs === 'function') {
+                    window.InterSoccerAdminDate.initInputs('#intersoccer-holiday-dates-container-' + loop);
+                }
             });
 
             // Remove holiday date for specific variation
@@ -153,6 +183,9 @@ function intersoccer_add_course_variation_fields($loop, $variation_data, $variat
  * @return string Y-m-d, or empty when the date cannot be calculated.
  */
 function intersoccer_validated_course_start_date($start_date) {
+    if (function_exists('intersoccer_admin_parse_date')) {
+        return intersoccer_admin_parse_date($start_date);
+    }
     if (!is_string($start_date)) {
         return '';
     }
@@ -308,16 +341,62 @@ function intersoccer_course_holiday_section_was_posted($loop) {
         && isset($_POST["intersoccer_holiday_dates_present"][$loop]);
 }
 
-function intersoccer_parse_posted_course_holiday_dates($loop) {
+function intersoccer_course_holiday_previous_for_index($stored_dates, $index) {
+    if (!is_array($stored_dates)) {
+        return '';
+    }
+    if (!array_key_exists($index, $stored_dates) && is_numeric($index)) {
+        $index = (int) $index;
+    }
+    if (!array_key_exists($index, $stored_dates)) {
+        return '';
+    }
+    $raw = $stored_dates[$index];
+    if (function_exists('intersoccer_admin_parse_date')) {
+        return intersoccer_admin_parse_date($raw);
+    }
+    $raw = is_string($raw) ? trim($raw) : '';
+    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $raw) && strtotime($raw)) {
+        return $raw;
+    }
+    return '';
+}
+
+function intersoccer_parse_posted_course_holiday_dates($loop, $stored_dates = []) {
     $loop = (int) $loop;
     $holiday_dates = [];
+    $stored_dates = is_array($stored_dates) ? array_values($stored_dates) : [];
     if (!isset($_POST["intersoccer_holiday_dates"][$loop]) || !is_array($_POST["intersoccer_holiday_dates"][$loop])) {
         return $holiday_dates;
     }
-    foreach ($_POST["intersoccer_holiday_dates"][$loop] as $date) {
+    foreach ($_POST["intersoccer_holiday_dates"][$loop] as $index => $date) {
         $sanitized_date = sanitize_text_field($date);
+        if (function_exists('intersoccer_admin_parse_date_result')) {
+            $parsed = intersoccer_admin_parse_date_result($sanitized_date);
+            if ($parsed['ok']) {
+                $holiday_dates[] = $parsed['ymd'];
+            } elseif ($parsed['invalid']) {
+                if (function_exists('intersoccer_admin_date_flag_error')) {
+                    intersoccer_admin_date_flag_error(sprintf(
+                        /* translators: %s is the date the admin typed. */
+                        __('Holiday date "%s" is not a valid day/month/year date. Use DD/MM/YYYY (for example 06/03/2027 for 6 March). That date was not saved.', 'intersoccer-product-variations'),
+                        $parsed['input']
+                    ));
+                }
+                $previous = intersoccer_course_holiday_previous_for_index($stored_dates, $index);
+                if ($previous !== '') {
+                    $holiday_dates[] = $previous;
+                }
+            }
+            continue;
+        }
         if (preg_match("/^\d{4}-\d{2}-\d{2}$/", $sanitized_date) && strtotime($sanitized_date)) {
             $holiday_dates[] = $sanitized_date;
+        } elseif ($sanitized_date !== '') {
+            $previous = intersoccer_course_holiday_previous_for_index($stored_dates, $index);
+            if ($previous !== '') {
+                $holiday_dates[] = $previous;
+            }
         }
     }
     return array_values(array_unique($holiday_dates));
@@ -325,11 +404,12 @@ function intersoccer_parse_posted_course_holiday_dates($loop) {
 
 function intersoccer_save_course_holiday_dates($variation_id, $loop) {
     $variation_id = (int) $variation_id;
+    $stored = get_post_meta($variation_id, "_course_holiday_dates", true);
+    $stored = is_array($stored) ? array_values($stored) : [];
     if (!intersoccer_course_holiday_section_was_posted($loop)) {
-        $stored = get_post_meta($variation_id, "_course_holiday_dates", true);
-        return is_array($stored) ? array_values($stored) : [];
+        return $stored;
     }
-    $holiday_dates = intersoccer_parse_posted_course_holiday_dates($loop);
+    $holiday_dates = intersoccer_parse_posted_course_holiday_dates($loop, $stored);
     update_post_meta($variation_id, "_course_holiday_dates", $holiday_dates);
     return $holiday_dates;
 }
@@ -371,10 +451,25 @@ function intersoccer_save_course_variation_fields($variation_id, $loop)
 
     $start_date = intersoccer_validated_course_start_date((string) get_post_meta($variation_id, '_course_start_date', true));
     if (isset($_POST['_course_start_date'][$loop])) {
-        $posted_start = intersoccer_validated_course_start_date(sanitize_text_field($_POST['_course_start_date'][$loop]));
-        if ($posted_start !== '') {
-            $start_date = $posted_start;
-            update_post_meta($variation_id, '_course_start_date', $start_date);
+        $posted_raw = sanitize_text_field($_POST['_course_start_date'][$loop]);
+        if (function_exists('intersoccer_admin_parse_date_result')) {
+            $posted = intersoccer_admin_parse_date_result($posted_raw);
+            if ($posted['ok']) {
+                $start_date = $posted['ymd'];
+                update_post_meta($variation_id, '_course_start_date', $start_date);
+            } elseif ($posted['invalid'] && function_exists('intersoccer_admin_date_flag_error')) {
+                intersoccer_admin_date_flag_error(sprintf(
+                    /* translators: %s is the date the admin typed. */
+                    __('Course start date "%s" is not a valid day/month/year date. Use DD/MM/YYYY (for example 06/03/2027 for 6 March). The saved start date was not changed.', 'intersoccer-product-variations'),
+                    $posted['input']
+                ));
+            }
+        } else {
+            $posted_start = intersoccer_validated_course_start_date($posted_raw);
+            if ($posted_start !== '') {
+                $start_date = $posted_start;
+                update_post_meta($variation_id, '_course_start_date', $start_date);
+            }
         }
     }
 
@@ -385,6 +480,14 @@ function intersoccer_save_course_variation_fields($variation_id, $loop)
 
     if (isset($_POST['_course_weekly_discount'][$loop])) {
         $weekly_discount = floatval($_POST['_course_weekly_discount'][$loop]);                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            update_post_meta($variation_id, '_course_weekly_discount', $weekly_discount);
+    }
+
+    // The variation form always posts a checkbox state: ticked sends 'yes', unticked sends nothing.
+    // Only write when the field was on the form (the course section posts the weeks field with it),
+    // so API or quick-edit saves that omit the whole course block leave the flag alone.
+    if (isset($_POST['_course_total_weeks'][$loop]) || isset($_POST['_course_start_date'][$loop])) {
+        $lock_posted = isset($_POST['_course_lock_full_price'][$loop]) && $_POST['_course_lock_full_price'][$loop] === 'yes';
+        update_post_meta($variation_id, '_course_lock_full_price', $lock_posted ? 'yes' : 'no');
     }
 
     // A hidden present flag, or a posted holiday_dates array, is an explicit update.
@@ -409,12 +512,436 @@ function intersoccer_save_course_variation_fields($variation_id, $loop)
     // IMPORTANT: We do NOT automatically set the Regular Price here
     // The Regular Price is a static price manually set by the admin
     // The session rate is ONLY used for frontend calculation after the course starts
-    // Clear transients to ensure changes take effect
-    wc_delete_product_transients($variation_id);
+    // Clear variation and parent price transients so a first-time lock tick is visible
+    if (function_exists('intersoccer_clear_course_variation_price_transients')) {
+        intersoccer_clear_course_variation_price_transients($variation_id);
+    } else {
+        wc_delete_product_transients($variation_id);
+        $parent_id = (int) wp_get_post_parent_id($variation_id);
+        if ($parent_id) {
+            wc_delete_product_transients($parent_id);
+        }
+    }
 
     // Sync course metadata to WPML translations
     intersoccer_sync_course_metadata_to_translations($variation_id, $start_date, $total_weeks, $holiday_dates, $weekly_discount, $end_date);
 }
+
+/**
+ * Weekday number for a course-day attribute value.
+ *
+ * Uses intersoccer_camp_day_number(), which reads intersoccer_weekday_slug_map()
+ * (monday/lundi/montag, mercredi, dienstag, and the same extra slugs as the
+ * schedule calculator). Unknown or empty values return 0.
+ *
+ * @param mixed $course_day
+ * @return int 1 (Monday) through 7 (Sunday), or 0.
+ */
+function intersoccer_course_schedule_day_number($course_day) {
+    if (is_array($course_day)) {
+        $course_day = reset($course_day);
+    }
+    if (!is_scalar($course_day)) {
+        return 0;
+    }
+    if (function_exists('intersoccer_camp_day_number')) {
+        return (int) intersoccer_camp_day_number($course_day);
+    }
+    if (!function_exists('intersoccer_weekday_slug_map')) {
+        return 0;
+    }
+    $key = strtolower(trim((string) $course_day));
+    if ($key === '') {
+        return 0;
+    }
+    $map = intersoccer_weekday_slug_map();
+    return isset($map[$key]) ? (int) $map[$key] : 0;
+}
+
+/**
+ * @param mixed $value
+ * @return string Y-m-d, or empty when the value is missing or not a real date.
+ */
+function intersoccer_course_schedule_ymd($value) {
+    if (!is_string($value) && !is_numeric($value)) {
+        return '';
+    }
+    $value = trim((string) $value);
+    if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $value, $parts)) {
+        return '';
+    }
+    if (!checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])) {
+        return '';
+    }
+    return $value;
+}
+
+/**
+ * @param string $ymd Validated Y-m-d.
+ * @return int
+ */
+function intersoccer_course_schedule_iso_weekday($ymd) {
+    $dt = DateTime::createFromFormat('!Y-m-d', $ymd);
+    if (!$dt instanceof DateTime || $dt->format('Y-m-d') !== $ymd) {
+        return 0;
+    }
+    $errors = DateTime::getLastErrors();
+    if (is_array($errors) && (($errors['warning_count'] ?? 0) > 0 || ($errors['error_count'] ?? 0) > 0)) {
+        return 0;
+    }
+    return (int) $dt->format('N');
+}
+
+/**
+ * @param string $ymd
+ * @return string DD/MM/YYYY, or empty.
+ */
+function intersoccer_course_schedule_display_date($ymd) {
+    if (function_exists('intersoccer_admin_format_date')) {
+        $shown = intersoccer_admin_format_date($ymd);
+        if (is_string($shown) && $shown !== '') {
+            return $shown;
+        }
+    }
+    $dt = DateTime::createFromFormat('!Y-m-d', $ymd);
+    return ($dt instanceof DateTime) ? $dt->format('d/m/Y') : '';
+}
+
+/**
+ * English weekday name, passed through gettext so FR/DE catalogs can translate it.
+ *
+ * @param int $day_number
+ * @return string
+ */
+function intersoccer_course_schedule_weekday_label($day_number) {
+    $day_number = (int) $day_number;
+    $english = '';
+    if (function_exists('intersoccer_canonical_weekday_labels')) {
+        $labels = intersoccer_canonical_weekday_labels();
+        if (isset($labels[$day_number])) {
+            $english = (string) $labels[$day_number];
+        }
+    }
+    if ($english === '' && function_exists('intersoccer_weekday_slug_map')) {
+        foreach (intersoccer_weekday_slug_map() as $slug => $number) {
+            if ((int) $number === $day_number) {
+                $english = ucfirst((string) $slug);
+                break;
+            }
+        }
+    }
+    if ($english === '') {
+        return '';
+    }
+    $label = __($english, 'intersoccer-product-variations');
+    $locale = '';
+    if (function_exists('determine_locale')) {
+        $locale = (string) determine_locale();
+    } elseif (function_exists('get_locale')) {
+        $locale = (string) get_locale();
+    }
+    $locale = strtolower(str_replace('-', '_', $locale));
+    if ($label !== '' && strncmp($locale, 'fr', 2) === 0) {
+        $label = function_exists('mb_strtolower') ? mb_strtolower($label, 'UTF-8') : strtolower($label);
+    }
+    return $label;
+}
+
+/**
+ * Non-blocking schedule warnings for one course variation.
+ *
+ * The range end is the stored _end_date (what the save handler just wrote).
+ * preview_end_date() is not used: it can disagree when the save keeps a previous
+ * end date because a new one could not be calculated. This function does not
+ * read or write posts, terms, or end dates.
+ *
+ * Holidays are the stored _course_holiday_dates list of Y-m-d strings.
+ * Empty, unparseable, or unknown-day inputs produce no warning.
+ *
+ * @param string $variation_label Variation id or label.
+ * @param mixed  $course_day      attribute_pa_course-day slug or name.
+ * @param mixed  $start_date      Stored _course_start_date.
+ * @param mixed  $end_date        Stored _end_date.
+ * @param mixed  $holidays        Stored holiday list.
+ * @return array<int,string> Zero or one warning.
+ */
+function intersoccer_course_schedule_warnings($variation_label, $course_day, $start_date, $end_date, $holidays) {
+    $label = trim((string) $variation_label);
+    $day_number = intersoccer_course_schedule_day_number($course_day);
+    $weekday = ($day_number >= 1 && $day_number <= 7) ? intersoccer_course_schedule_weekday_label($day_number) : '';
+    if ($label === '' || $weekday === '') {
+        return [];
+    }
+
+    $start = intersoccer_course_schedule_ymd($start_date);
+    $end = intersoccer_course_schedule_ymd($end_date);
+    $start_shown = $start !== '' ? intersoccer_course_schedule_display_date($start) : '';
+    $end_shown = $end !== '' ? intersoccer_course_schedule_display_date($end) : '';
+    $range_known = $start_shown !== '' && $end_shown !== '' && $start <= $end;
+    $start_bad = $start_shown !== '' && intersoccer_course_schedule_iso_weekday($start) !== $day_number;
+
+    $bad_holidays = [];
+    if (is_array($holidays)) {
+        foreach ($holidays as $holiday) {
+            if (!is_string($holiday) && !is_numeric($holiday)) {
+                continue;
+            }
+            $ymd = intersoccer_course_schedule_ymd($holiday);
+            if ($ymd === '') {
+                continue;
+            }
+            $outside = $range_known && ($ymd < $start || $ymd > $end);
+            $wrong_day = intersoccer_course_schedule_iso_weekday($ymd) !== $day_number;
+            if (!$outside && !$wrong_day) {
+                continue;
+            }
+            $shown = intersoccer_course_schedule_display_date($ymd);
+            if ($shown !== '' && !in_array($shown, $bad_holidays, true)) {
+                $bad_holidays[] = $shown;
+            }
+        }
+    }
+
+    $chunks = [];
+    if ($start_bad) {
+        $chunks[] = sprintf(
+            /* translators: 1: start date DD/MM/YYYY, 2: weekday name */
+            __('The start date %1$s does not fall on a %2$s', 'intersoccer-product-variations'),
+            $start_shown,
+            $weekday
+        );
+    }
+    if ($bad_holidays !== []) {
+        $list = implode(', ', $bad_holidays);
+        if ($range_known) {
+            $chunks[] = sprintf(
+                /* translators: 1: weekday name, 2: start date DD/MM/YYYY, 3: end date DD/MM/YYYY, 4: holiday dates */
+                __('These holiday dates do not fall on a %1$s or fall outside %2$s to %3$s: %4$s', 'intersoccer-product-variations'),
+                $weekday,
+                $start_shown,
+                $end_shown,
+                $list
+            );
+        } else {
+            $chunks[] = sprintf(
+                /* translators: 1: weekday name, 2: holiday dates */
+                __('These holiday dates do not fall on a %1$s: %2$s', 'intersoccer-product-variations'),
+                $weekday,
+                $list
+            );
+        }
+    }
+    if ($chunks === []) {
+        return [];
+    }
+
+    return [sprintf(
+        /* translators: 1: variation id or label, 2: what is wrong with the schedule */
+        __('Course variation %1$s: %2$s.', 'intersoccer-product-variations'),
+        $label,
+        implode('. ', $chunks)
+    )];
+}
+
+/**
+ * Warnings for one variation from the meta already stored. Reads only.
+ *
+ * The course day and dates decide. Activity type is not checked, so a camp
+ * with no course day and no start date stays quiet.
+ *
+ * @param int $variation_id
+ * @return array<int,string>
+ */
+function intersoccer_stored_course_schedule_warning_messages($variation_id) {
+    $variation_id = (int) $variation_id;
+    if ($variation_id <= 0 || !function_exists('get_post_meta')) {
+        return [];
+    }
+    return intersoccer_course_schedule_warnings(
+        (string) $variation_id,
+        get_post_meta($variation_id, 'attribute_pa_course-day', true),
+        get_post_meta($variation_id, '_course_start_date', true),
+        get_post_meta($variation_id, '_end_date', true),
+        get_post_meta($variation_id, '_course_holiday_dates', true)
+    );
+}
+
+/**
+ * Queue a warning after a course variation save. Does not change the save result.
+ *
+ * @param int $variation_id
+ * @param int $loop
+ * @return void
+ */
+function intersoccer_flag_course_schedule_warnings($variation_id, $loop) {
+    unset($loop);
+    $messages = intersoccer_stored_course_schedule_warning_messages($variation_id);
+    if ($messages === []) {
+        return;
+    }
+    if (!isset($GLOBALS['intersoccer_course_schedule_warnings']) || !is_array($GLOBALS['intersoccer_course_schedule_warnings'])) {
+        $GLOBALS['intersoccer_course_schedule_warnings'] = [];
+    }
+    foreach ($messages as $message) {
+        $GLOBALS['intersoccer_course_schedule_warnings'][] = $message;
+    }
+}
+add_action('woocommerce_save_product_variation', 'intersoccer_flag_course_schedule_warnings', 20, 2);
+
+/**
+ * @return array<int,string>
+ */
+function intersoccer_take_course_schedule_warnings() {
+    $messages = $GLOBALS['intersoccer_course_schedule_warnings'] ?? [];
+    $GLOBALS['intersoccer_course_schedule_warnings'] = [];
+    if (!is_array($messages)) {
+        return [];
+    }
+    $out = [];
+    foreach ($messages as $message) {
+        if (is_string($message) && $message !== '') {
+            $out[] = $message;
+        }
+    }
+    return $out;
+}
+
+/**
+ * Variation saves from the product editor are admin-ajax
+ * (WC_AJAX::save_variations). That response is inserted above the variation
+ * list. WooCommerce prints WC_Admin_Meta_Boxes errors as div.error and, on
+ * shutdown, stores them in the woocommerce_meta_box_errors option. This
+ * warning is a notice-warning in the AJAX body instead, so the save is not
+ * reported as failed and nothing is written.
+ *
+ * @param int $product_id
+ * @return void
+ */
+function intersoccer_echo_course_schedule_warnings($product_id) {
+    unset($product_id);
+    if (function_exists('wp_doing_ajax') && !wp_doing_ajax()) {
+        return;
+    }
+    intersoccer_echo_course_schedule_warning_markup(
+        intersoccer_take_course_schedule_warnings(),
+        'intersoccer-course-schedule-warning'
+    );
+}
+add_action('woocommerce_ajax_save_product_variations', 'intersoccer_echo_course_schedule_warnings');
+
+/**
+ * Same notice markup as the variation AJAX save, with its own element id so a
+ * page-load notice and the AJAX notice are not the same node.
+ *
+ * @param array<int,string> $messages
+ * @param string            $element_id
+ * @return void
+ */
+function intersoccer_echo_course_schedule_warning_markup(array $messages, $element_id) {
+    if ($messages === [] || (string) $element_id === '') {
+        return;
+    }
+    echo '<div class="notice notice-warning" id="' . esc_attr((string) $element_id) . '">';
+    foreach ($messages as $message) {
+        if (!is_string($message) || $message === '') {
+            continue;
+        }
+        echo '<p>' . esc_html($message) . '</p>';
+    }
+    echo '</div>';
+}
+
+/**
+ * Read-only warning on the product edit screen, from stored variation meta.
+ *
+ * Shown on page load (including after Update) for a user who can edit that
+ * product. No query argument, transient, option, or other write. One
+ * update_meta_cache() call fills the in-memory post meta cache for the
+ * child variations. At most ten variations that have a warning are listed.
+ *
+ * @return void
+ */
+function intersoccer_admin_notice_stored_course_schedule_warnings() {
+    if (!function_exists('get_current_screen')) {
+        return;
+    }
+    $screen = get_current_screen();
+    if (!is_object($screen)) {
+        return;
+    }
+    $base = isset($screen->base) ? (string) $screen->base : '';
+    $post_type = isset($screen->post_type) ? (string) $screen->post_type : '';
+    if ($base !== 'post' || $post_type !== 'product') {
+        return;
+    }
+
+    $product_id = 0;
+    global $post;
+    if (is_object($post) && isset($post->ID)) {
+        $product_id = (int) $post->ID;
+    }
+    if ($product_id <= 0 && function_exists('get_the_ID')) {
+        $product_id = (int) get_the_ID();
+    }
+    if ($product_id <= 0) {
+        return;
+    }
+    if (!function_exists('current_user_can') || !current_user_can('edit_post', $product_id)) {
+        return;
+    }
+    if (!function_exists('wc_get_product')) {
+        return;
+    }
+    $product = wc_get_product($product_id);
+    if (!is_object($product) || !method_exists($product, 'is_type') || !$product->is_type('variable')) {
+        return;
+    }
+    if (!method_exists($product, 'get_children')) {
+        return;
+    }
+    $children = $product->get_children();
+    if (!is_array($children) || $children === []) {
+        return;
+    }
+    if (function_exists('update_meta_cache')) {
+        update_meta_cache('post', $children);
+    }
+
+    $warning_limit = 10;
+    $messages = [];
+    $warning_count = 0;
+    foreach ($children as $child_id) {
+        $child_messages = intersoccer_stored_course_schedule_warning_messages($child_id);
+        if ($child_messages === []) {
+            continue;
+        }
+        $warning_count++;
+        if ($warning_count > $warning_limit) {
+            continue;
+        }
+        foreach ($child_messages as $message) {
+            $messages[] = $message;
+        }
+    }
+    $more = $warning_count - $warning_limit;
+    if ($more > 0) {
+        $messages[] = sprintf(
+            /* translators: %d: number of additional variations with a schedule warning. */
+            _n(
+                'and %d more variation with a schedule warning.',
+                'and %d more variations with schedule warnings.',
+                $more,
+                'intersoccer-product-variations'
+            ),
+            $more
+        );
+    }
+    intersoccer_echo_course_schedule_warning_markup(
+        $messages,
+        'intersoccer-stored-course-schedule-warning'
+    );
+}
+add_action('admin_notices', 'intersoccer_admin_notice_stored_course_schedule_warnings');
 
 /**
  * Add Late Pick Up option to camp variation options
@@ -827,6 +1354,16 @@ function intersoccer_save_camp_variation_fields($variation_id, $loop) {
 }
 
 /**
+ * Read the flat-price flag stored directly on one variation (no WPML fallback).
+ *
+ * @param int $variation_id Source variation ID.
+ * @return bool
+ */
+function intersoccer_course_price_is_locked_on_source($variation_id) {
+    return get_post_meta((int) $variation_id, '_course_lock_full_price', true) === 'yes';
+}
+
+/**
  * Sync course metadata to all WPML translations of the variation
  *
  * @param int $variation_id Original variation ID
@@ -882,11 +1419,17 @@ function intersoccer_sync_course_metadata_to_translations($variation_id, $start_
         update_post_meta($translated_variation_id, '_course_holiday_dates', $holiday_dates);
         update_post_meta($translated_variation_id, '_course_weekly_discount', $weekly_discount);
         update_post_meta($translated_variation_id, '_end_date', $end_date);
+        // The flat-price flag lives on the source variation, so every caller of this sync carries it.
+        update_post_meta($translated_variation_id, '_course_lock_full_price', intersoccer_course_price_is_locked_on_source($variation_id) ? 'yes' : 'no');
 
         // IMPORTANT: We do NOT automatically set the Regular Price
         // The Regular Price is manually set by the admin and should remain static
-        // Clear transients to ensure changes take effect
-        wc_delete_product_transients($translated_variation_id);
+        // Clear this copy and its parent (the French or German product) so late-start prices are not cached
+        if (function_exists('intersoccer_clear_course_variation_price_transients')) {
+            intersoccer_clear_course_variation_price_transients($translated_variation_id);
+        } else {
+            wc_delete_product_transients($translated_variation_id);
+        }
 
         if (defined('WP_DEBUG') && WP_DEBUG) {
             intersoccer_debug('Synced course metadata from variation ' . $variation_id . ' to translated variation ' . $translated_variation_id . ' (' . $lang_code . ')');
@@ -924,6 +1467,7 @@ function intersoccer_sync_course_metadata_on_translation_complete($post_id, $dat
         '_course_total_weeks',
         '_course_holiday_dates',
         '_course_weekly_discount',
+        '_course_lock_full_price',
         '_end_date',
         '_price',
         '_regular_price'
@@ -939,57 +1483,44 @@ function intersoccer_sync_course_metadata_on_translation_complete($post_id, $dat
         }
     }
 
-    // Clear transients
-    wc_delete_product_transients($post_id);
+    // Clear this copy and its parent product price transients
+    if (function_exists('intersoccer_clear_course_variation_price_transients')) {
+        intersoccer_clear_course_variation_price_transients($post_id);
+    } else {
+        wc_delete_product_transients($post_id);
+    }
 }
 
 /**
- * Admin-post repair handler (use wp_nonce_url-generated links only).
+ * Legacy admin-post endpoint. It does not write. Late pick up repair is a POST on Advanced tools.
  */
 function intersoccer_handle_repair_late_pickup_admin_post() {
-    if (!is_user_logged_in() || !current_user_can('manage_woocommerce')) {
-        wp_safe_redirect(wp_login_url(admin_url('edit.php?post_type=product')));
-        exit;
-    }
-
     $product_id = isset($_REQUEST['product_id']) ? (int) $_REQUEST['product_id'] : 0;
-    $redirect = $product_id > 0
-        ? get_edit_post_link($product_id, 'raw')
+    $target = function_exists('intersoccer_pv_advanced_tools_page_slug')
+        ? admin_url('admin.php?page=' . intersoccer_pv_advanced_tools_page_slug() . '&tab=late-pickup&product_id=' . $product_id)
         : admin_url('edit.php?post_type=product');
-
-    if (!$redirect) {
-        $redirect = admin_url('edit.php?post_type=product');
+    if (defined('INTERSOCCER_PV_REPAIR_TEST') && INTERSOCCER_PV_REPAIR_TEST) {
+        $GLOBALS['intersoccer_pv_test_redirect'] = $target;
+        return;
     }
-
-    $nonce = isset($_REQUEST['_wpnonce']) ? sanitize_text_field(wp_unslash($_REQUEST['_wpnonce'])) : '';
-    if ($product_id <= 0 || !wp_verify_nonce($nonce, 'intersoccer_repair_late_pickup_' . $product_id)) {
-        wp_safe_redirect(add_query_arg('intersoccer_late_pickup_repair_error', '1', $redirect));
-        exit;
-    }
-
-    $updated = intersoccer_enable_late_pickup_for_all_camp_variations($product_id);
-
-    wp_safe_redirect(add_query_arg('intersoccer_late_pickup_repaired', $updated, $redirect));
+    wp_safe_redirect($target);
     exit;
 }
 add_action('admin_post_intersoccer_repair_late_pickup', 'intersoccer_handle_repair_late_pickup_admin_post');
 
 /**
- * Repair link for a camp product edit screen.
+ * Advanced tools link for a camp product. The link does not write.
  *
- * @param int $product_id
+ * @param int $product_id Product ID.
  * @return string
  */
 function intersoccer_get_late_pickup_repair_url($product_id) {
     $product_id = (int) $product_id;
-    if ($product_id <= 0) {
+    if ($product_id <= 0 || !function_exists('intersoccer_pv_advanced_tools_page_slug')) {
         return '';
     }
 
-    return wp_nonce_url(
-        admin_url('admin-post.php?action=intersoccer_repair_late_pickup&product_id=' . $product_id),
-        'intersoccer_repair_late_pickup_' . $product_id
-    );
+    return admin_url('admin.php?page=' . intersoccer_pv_advanced_tools_page_slug() . '&tab=late-pickup&product_id=' . $product_id);
 }
 
 /**
@@ -1029,9 +1560,9 @@ function intersoccer_render_late_pickup_repair_panel() {
             $total
         )
     );
-    if ($enabled < $total && $repair_url !== '') {
-        echo '<br /><a class="button button-secondary" href="' . esc_url($repair_url) . '" style="margin-top: 8px;">';
-        echo esc_html__('Re-enable late pick up on all variations', 'intersoccer-product-variations');
+    if ($repair_url !== '') {
+        echo '<br /><a href="' . esc_url($repair_url) . '">';
+        echo esc_html__('Re-enable late pick up from Advanced tools', 'intersoccer-product-variations');
         echo '</a>';
     }
     echo '</p></div>';
@@ -1046,7 +1577,7 @@ add_action('admin_notices', function () {
     if (isset($_GET['intersoccer_late_pickup_repair_error'])) {
         echo '<div class="notice notice-error is-dismissible"><p>';
         echo esc_html__(
-            'Late pick up repair could not run (invalid or expired link). Open the camp product in admin and use the "Re-enable late pick up on all variations" button on the General tab.',
+            'Late pick up repair could not run from this link. Open Advanced tools, preview the camp, then type APPLY.',
             'intersoccer-product-variations'
         );
         echo '</p></div>';
