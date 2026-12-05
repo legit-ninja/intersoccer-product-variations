@@ -7,8 +7,10 @@
  * on FR or DE, an EN product is offered FR/DE terms. Saving them makes WPML create brand-new EN-language
  * terms with the FR/DE names, and its taxonomy sync then strips the FR/DE twins of those terms.
  *
- * This guard (1) switches WPML to the product language for the picker AJAX calls and (2) remaps or drops
- * posted term IDs that are in another language before WooCommerce stores them.
+ * This guard (1) switches WPML to the product language for the picker AJAX calls and for the
+ * attribute/variation admin-ajax handlers that resolve pa_* terms outside wp_update_post, and
+ * (2) remaps or drops posted term IDs that are in another language before WooCommerce stores them.
+ * The switched AJAX handlers restore the previous language on shutdown, including when they exit early.
  *
  * @package InterSoccer_Product_Variations
  */
@@ -107,7 +109,13 @@ function intersoccer_attr_lang_guard_request_product_id() {
 }
 
 /**
- * Step 1: attribute picker AJAX runs in the language of the product being edited.
+ * Step 1: picker AJAX, and the attribute/variation AJAX that resolves terms, run in the product language.
+ *
+ * WooCommerce loads a taxonomy term with get_term_by() while saving attributes and while rendering
+ * variation rows. WPML's get_term filter then rewrites that term into the current language, unless
+ * wp_update_post is already on the stack (the classic Update). These admin-ajax handlers are not
+ * inside wp_update_post, so the posted or stored id is translated into the admin language before
+ * it is saved or drawn. Switching WPML first keeps the product's own terms.
  *
  * @return void
  */
@@ -116,14 +124,48 @@ function intersoccer_attr_lang_guard_switch_ajax_language() {
 		return;
 	}
 	$action = isset($_REQUEST['action']) ? sanitize_key(wp_unslash($_REQUEST['action'])) : '';
-	$actions = ['woocommerce_json_search_taxonomy_terms', 'woocommerce_add_attribute', 'woocommerce_json_search_product_attributes'];
-	if (!in_array($action, $actions, true)) {
+	$picker = ['woocommerce_json_search_taxonomy_terms', 'woocommerce_add_attribute', 'woocommerce_json_search_product_attributes'];
+	// Handlers that call get_term_by() on pa_* ids (save, or the HTML those screens render).
+	$in_product_language = [
+		'woocommerce_save_attributes',
+		'woocommerce_load_variations',
+		'woocommerce_add_attributes_and_variations',
+		'woocommerce_add_variation',
+		'woocommerce_link_all_variations',
+	];
+	$restore = in_array($action, $in_product_language, true);
+	if (!$restore && !in_array($action, $picker, true)) {
 		return;
 	}
 	$lang = intersoccer_attr_lang_guard_product_lang(intersoccer_attr_lang_guard_request_product_id());
-	if ($lang !== '') {
-		do_action('wpml_switch_language', $lang);
+	if ($lang === '') {
+		return;
 	}
+	if ($restore) {
+		$previous = apply_filters('wpml_current_language', null);
+		if (is_string($previous) && $previous !== '') {
+			$GLOBALS['intersoccer_attr_lang_guard_restore_lang'] = $previous;
+			// shutdown still runs when the WooCommerce handler exits through wp_die().
+			add_action('shutdown', 'intersoccer_attr_lang_guard_restore_ajax_language');
+		}
+	}
+	do_action('wpml_switch_language', $lang);
+}
+
+/**
+ * Put back the language that was current before the product-language switch.
+ *
+ * Runs on shutdown, including when the AJAX handler ends early.
+ *
+ * @return void
+ */
+function intersoccer_attr_lang_guard_restore_ajax_language() {
+	if (empty($GLOBALS['intersoccer_attr_lang_guard_restore_lang']) || !is_string($GLOBALS['intersoccer_attr_lang_guard_restore_lang'])) {
+		return;
+	}
+	$previous = $GLOBALS['intersoccer_attr_lang_guard_restore_lang'];
+	unset($GLOBALS['intersoccer_attr_lang_guard_restore_lang']);
+	do_action('wpml_switch_language', $previous);
 }
 
 /**
