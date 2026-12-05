@@ -114,11 +114,6 @@ class AttributeTermLanguageGuardTest extends TestCase
     /** @var array<string,mixed> */
     private array $guardGlobals = [];
 
-    private ?string $addedAjaxHook = null;
-
-    /** @var mixed */
-    private $addedAjaxHookBefore = null;
-
     protected function setUp(): void
     {
         parent::setUp();
@@ -147,15 +142,6 @@ class AttributeTermLanguageGuardTest extends TestCase
 
     protected function tearDown(): void
     {
-        if ($this->addedAjaxHook !== null) {
-            if ($this->addedAjaxHookBefore === null) {
-                unset($GLOBALS['intersoccer_test_actions'][$this->addedAjaxHook]);
-            } else {
-                $GLOBALS['intersoccer_test_actions'][$this->addedAjaxHook] = $this->addedAjaxHookBefore;
-            }
-            $this->addedAjaxHook = null;
-            $this->addedAjaxHookBefore = null;
-        }
         $snap = $this->guardGlobals;
         unset($GLOBALS['intersoccer_attr_lang_guard_restore_lang']);
         $this->restoreGlobal('intersoccer_test_doing_ajax', $snap['doing_ajax_set'], $snap['doing_ajax']);
@@ -239,19 +225,10 @@ class AttributeTermLanguageGuardTest extends TestCase
     ): void {
         $this->bootAttributeAjax($action, $requestKey, $adminLang, $productLang);
 
-        $during = null;
-        $storedId = 0;
-        $hook = 'wp_ajax_' . $action;
-        $this->addedAjaxHook = $hook;
-        $this->addedAjaxHookBefore = $GLOBALS['intersoccer_test_actions'][$hook] ?? null;
-        add_action($hook, static function () use (&$during, &$storedId) {
-            $during = (string) ($GLOBALS['intersoccer_test_wpml_current_language'] ?? '');
-            $term = get_term_by('id', self::TERM_IN_LANG['en'], 'pa_venue');
-            $storedId = ($term && isset($term->term_id)) ? (int) $term->term_id : 0;
-        }, 20);
-
-        do_action('admin_init');
-        do_action($hook);
+        $this->runProductLanguageSwitch();
+        $during = (string) ($GLOBALS['intersoccer_test_wpml_current_language'] ?? '');
+        $term = get_term_by('id', self::TERM_IN_LANG['en'], 'pa_venue');
+        $storedId = ($term && isset($term->term_id)) ? (int) $term->term_id : 0;
         $this->assertSame(
             $expectedTermId,
             $storedId,
@@ -272,7 +249,7 @@ class AttributeTermLanguageGuardTest extends TestCase
     {
         unset($requestKey);
         $this->bootAttributeAjax($action, '', 'de', '');
-        do_action('admin_init');
+        $this->runProductLanguageSwitch();
 
         $this->assertSame('de', (string) ($GLOBALS['intersoccer_test_wpml_current_language'] ?? ''));
         $this->assertSame(0, (int) ($GLOBALS['intersoccer_test_wpml_switch_language_count'] ?? 0));
@@ -287,21 +264,33 @@ class AttributeTermLanguageGuardTest extends TestCase
     public function test_guarded_ajax_restores_language_when_the_handler_returns_early(string $action, string $requestKey): void
     {
         $this->bootAttributeAjax($action, $requestKey, 'fr', 'en');
-        $during = null;
-        $hook = 'wp_ajax_' . $action;
-        $this->addedAjaxHook = $hook;
-        $this->addedAjaxHookBefore = $GLOBALS['intersoccer_test_actions'][$hook] ?? null;
-        add_action($hook, static function () use (&$during) {
-            $during = (string) ($GLOBALS['intersoccer_test_wpml_current_language'] ?? '');
-        }, 20);
-
-        do_action('admin_init');
-        do_action($hook);
+        $this->runProductLanguageSwitch();
+        $during = (string) ($GLOBALS['intersoccer_test_wpml_current_language'] ?? '');
         $this->assertSame('en', $during, $action . ' returned early without switching to the product language');
 
         $this->runShutdownLanguageRestore();
         $this->assertSame('fr', (string) ($GLOBALS['intersoccer_test_wpml_current_language'] ?? ''));
         $this->assertSame(2, (int) ($GLOBALS['intersoccer_test_wpml_switch_language_count'] ?? 0));
+    }
+
+    /**
+     * Run the admin_init callback directly. do_action('admin_init') also runs other plugins' callbacks.
+     */
+    private function runProductLanguageSwitch(): void
+    {
+        $found = false;
+        foreach ($GLOBALS['intersoccer_test_actions']['admin_init'] ?? [] as $callbacks) {
+            if (!is_array($callbacks)) {
+                continue;
+            }
+            foreach ($callbacks as $callback) {
+                if ($callback === 'intersoccer_attr_lang_guard_switch_ajax_language') {
+                    $found = true;
+                }
+            }
+        }
+        $this->assertTrue($found, 'product-language switch is not hooked to admin_init');
+        intersoccer_attr_lang_guard_switch_ajax_language();
     }
 
     /**
