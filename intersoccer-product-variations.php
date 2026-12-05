@@ -422,6 +422,7 @@ $includes = [
     'includes/woocommerce/order-season-label-repair.php',
     'includes/woocommerce/order-course-date-repair.php',
     'includes/woocommerce/attribute-enforcement.php',
+    'includes/woocommerce/attribute-term-language-guard.php',
     'includes/woocommerce/admin-ui.php',
     'includes/woocommerce/pm-wpml-sync.php',
     'includes/woocommerce/admin-date-format.php',
