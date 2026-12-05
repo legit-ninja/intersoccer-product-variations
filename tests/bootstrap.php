@@ -639,6 +639,25 @@ if (!function_exists('get_current_user_id')) {
     }
 }
 
+// One player-list double for the suite. Test files also guard this name, and
+// the first file PHPUnit loads would otherwise win for every later test.
+if (!function_exists('intersoccer_get_user_players')) {
+    function intersoccer_get_user_players($user_id) {
+        if (
+            isset($GLOBALS['pv152_admin_test_players'])
+            && is_array($GLOBALS['pv152_admin_test_players'])
+            && array_key_exists($user_id, $GLOBALS['pv152_admin_test_players'])
+        ) {
+            $roster = $GLOBALS['pv152_admin_test_players'][$user_id];
+            return is_array($roster) ? $roster : [];
+        }
+        if (isset($GLOBALS['intersoccer_test_user_players']) && is_array($GLOBALS['intersoccer_test_user_players'])) {
+            return $GLOBALS['intersoccer_test_user_players'];
+        }
+        return [];
+    }
+}
+
 // Test doubles for player enrichment (OrderMeta*). Prefer globals so suite load order cannot shadow mocks.
 if (!defined('INTERSOCCER_TEST_LOAD_REAL_CHECKOUT') && !function_exists('intersoccer_get_player_details')) {
     function intersoccer_get_player_details($user_id, $player_index) {
