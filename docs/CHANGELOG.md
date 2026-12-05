@@ -5,6 +5,11 @@ All notable changes to the InterSoccer Product Variations plugin will be documen
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.12.5] - 2026-12-05
+
+### Fixed
+- When an admin saves product attributes or variations with the admin language set to something other than the product's language, the terms stay in the product's language instead of being rewritten (#221).
+
 ## [2.12.4] - 2026-12-04
 
 ### Added
