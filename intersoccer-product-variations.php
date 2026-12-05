@@ -3,7 +3,7 @@
  * Plugin Name: InterSoccer Product Variations
  * Description: Enhanced WooCommerce product variations with dynamic pricing, AJAX updates, and Elementor integration for InterSoccer camps and courses.
  * Author: Jeremy Lee
- * Version: 2.12.4
+ * Version: 2.12.5
  * License: GPL v2 or later
  * Text Domain: intersoccer-product-variations
  * Domain Path: /languages
@@ -422,6 +422,7 @@ $includes = [
     'includes/woocommerce/order-season-label-repair.php',
     'includes/woocommerce/order-course-date-repair.php',
     'includes/woocommerce/attribute-enforcement.php',
+    'includes/woocommerce/attribute-term-language-guard.php',
     'includes/woocommerce/admin-ui.php',
     'includes/woocommerce/pm-wpml-sync.php',
     'includes/woocommerce/admin-date-format.php',
