@@ -3,6 +3,7 @@
  * Attribute term language guard: posted term IDs from another language are remapped or dropped.
  */
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 require_once dirname(__DIR__) . '/tests/bootstrap.php';
@@ -213,9 +214,8 @@ class AttributeTermLanguageGuardTest extends TestCase
      * Save and load both resolve the posted or stored EN term id with get_term_by().
      * WPML rewrites that id into the current language. The handler must be in the product language,
      * and the previous language must be back after shutdown (the handler returns early, as wp_die() would).
-     *
-     * @dataProvider guardedAjaxLanguageCaseProvider
      */
+    #[DataProvider('guardedAjaxLanguageCaseProvider')]
     public function test_guarded_ajax_keeps_terms_in_the_product_language(
         string $action,
         string $requestKey,
@@ -242,9 +242,7 @@ class AttributeTermLanguageGuardTest extends TestCase
         $this->assertArrayNotHasKey('intersoccer_attr_lang_guard_restore_lang', $GLOBALS);
     }
 
-    /**
-     * @dataProvider guardedAttributeAjaxProvider
-     */
+    #[DataProvider('guardedAttributeAjaxProvider')]
     public function test_guarded_ajax_does_nothing_without_a_product(string $action, string $requestKey): void
     {
         unset($requestKey);
@@ -258,9 +256,8 @@ class AttributeTermLanguageGuardTest extends TestCase
 
     /**
      * The handler returns before it touches terms. Shutdown still puts the admin language back.
-     *
-     * @dataProvider guardedAttributeAjaxProvider
      */
+    #[DataProvider('guardedAttributeAjaxProvider')]
     public function test_guarded_ajax_restores_language_when_the_handler_returns_early(string $action, string $requestKey): void
     {
         $this->bootAttributeAjax($action, $requestKey, 'fr', 'en');
