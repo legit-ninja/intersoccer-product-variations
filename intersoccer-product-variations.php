@@ -424,6 +424,7 @@ $includes = [
     'includes/woocommerce/attribute-enforcement.php',
     'includes/woocommerce/attribute-term-language-guard.php',
     'includes/woocommerce/admin-ui.php',
+    'includes/woocommerce/wcml-order-screen-guard.php',
     'includes/woocommerce/pm-wpml-sync.php',
     'includes/woocommerce/admin-date-format.php',
     'includes/woocommerce/program-manager.php',
