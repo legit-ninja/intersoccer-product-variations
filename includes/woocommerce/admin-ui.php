@@ -3388,6 +3388,146 @@ function intersoccer_is_admin_player_assignment_item($item, $product = null) {
     return false;
 }
 
+/**
+ * Resolve admin player-assignment dropdown value from order item meta and customer players.
+ *
+ * @param object              $item    Order line item.
+ * @param array<int,mixed>    $players Customer players from PM / usermeta.
+ * @return array{option_value:string,player_index:int|null,player_uuid:string,attendee_name:string,legacy_index:mixed}
+ */
+function intersoccer_admin_resolve_item_player_assignment($item, array $players) {
+    $attendee_name = trim((string) $item->get_meta('Assigned Attendee'));
+    $legacy_index = $item->get_meta('assigned_player');
+    $player_uuid = (string) $item->get_meta('assigned_player_id');
+
+    if ($legacy_index === '' || $legacy_index === null) {
+        $legacy_index = $item->get_meta('intersoccer_player_index');
+    }
+    if ($legacy_index === '' || $legacy_index === null) {
+        $legacy_index = $item->get_meta('Player Index');
+    }
+
+    $matched_index = null;
+    $matched_player = null;
+
+    if ($player_uuid !== '') {
+        foreach ($players as $index => $player) {
+            if (!is_array($player)) {
+                continue;
+            }
+            if (!empty($player['player_id']) && $player_uuid === (string) $player['player_id']) {
+                $matched_index = $index;
+                $matched_player = $player;
+                break;
+            }
+        }
+    }
+
+    if ($matched_player === null && $legacy_index !== '' && $legacy_index !== null) {
+        if (isset($players[$legacy_index]) && is_array($players[$legacy_index])) {
+            $matched_index = $legacy_index;
+            $matched_player = $players[$legacy_index];
+        }
+    }
+
+    if ($matched_player === null && $attendee_name !== '') {
+        foreach ($players as $index => $player) {
+            if (!is_array($player)) {
+                continue;
+            }
+            $player_name = trim(($player['first_name'] ?? '') . ' ' . ($player['last_name'] ?? ''));
+            if ($attendee_name === $player_name) {
+                $matched_index = $index;
+                $matched_player = $player;
+                break;
+            }
+        }
+    }
+
+    $option_value = '';
+    $resolved_uuid = '';
+    if (is_array($matched_player)) {
+        $resolved_uuid = !empty($matched_player['player_id']) ? (string) $matched_player['player_id'] : '';
+        $option_value = $resolved_uuid !== '' ? $resolved_uuid : (string) $matched_index;
+    }
+
+    return [
+        'option_value' => $option_value,
+        'player_index' => $matched_index,
+        'player_uuid' => $resolved_uuid,
+        'attendee_name' => $attendee_name,
+        'legacy_index' => $legacy_index,
+    ];
+}
+
+/**
+ * Resolve a posted admin player-assignment select value to index and UUID.
+ *
+ * @return array{index:int|null,uuid:string,player:array}|null
+ */
+function intersoccer_admin_resolve_posted_player_assignment($selected_raw, $customer_id, array $players) {
+    $selected_raw = (string) $selected_raw;
+    if ($selected_raw === '') {
+        return null;
+    }
+
+    $player = null;
+    $resolved_index = null;
+
+    if (preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', $selected_raw)
+        && function_exists('intersoccer_get_player_by_id')) {
+        $by_id = intersoccer_get_player_by_id($customer_id, $selected_raw);
+        if ($by_id !== null) {
+            $player = $by_id['player'];
+            $resolved_index = $by_id['key'];
+        }
+    } else {
+        $resolved_index = absint($selected_raw);
+        if (isset($players[$resolved_index])) {
+            $player = $players[$resolved_index];
+        }
+    }
+
+    if (!is_array($player)) {
+        return null;
+    }
+
+    return [
+        'index' => $resolved_index,
+        'uuid' => !empty($player['player_id']) ? (string) $player['player_id'] : '',
+        'player' => $player,
+    ];
+}
+
+/**
+ * Whether the posted assignment matches the dropdown default for this item (no admin change).
+ */
+function intersoccer_admin_player_assignment_unchanged($selected_raw, array $default_resolution, $customer_id, array $players) {
+    if ($default_resolution['option_value'] === '') {
+        return false;
+    }
+    if ((string) $selected_raw === (string) $default_resolution['option_value']) {
+        return true;
+    }
+
+    $posted = intersoccer_admin_resolve_posted_player_assignment($selected_raw, $customer_id, $players);
+    if ($posted === null) {
+        return false;
+    }
+
+    if ($default_resolution['player_uuid'] !== '' && $posted['uuid'] !== ''
+        && strcasecmp($default_resolution['player_uuid'], $posted['uuid']) === 0) {
+        return true;
+    }
+
+    if ($default_resolution['player_index'] !== null && $posted['index'] !== null
+        && (string) $default_resolution['player_index'] === (string) $posted['index']) {
+        return true;
+    }
+
+    return false;
+}
+
 add_action('woocommerce_before_order_itemmeta', 'intersoccer_add_player_assignment_dropdown_admin', 10, 3);
 function intersoccer_add_player_assignment_dropdown_admin($item_id, $item, $product) {
     // Only show in admin
@@ -3430,16 +3570,9 @@ function intersoccer_add_player_assignment_dropdown_admin($item_id, $item, $prod
         return;
     }
     
-    // Get current assignment
-    $current_attendee = $item->get_meta('Assigned Attendee');
-    $current_player_index = $item->get_meta('assigned_player');
-    $current_player_id = $item->get_meta('assigned_player_id');
-    if ($current_player_index === '' || $current_player_index === null) {
-        $current_player_index = $item->get_meta('intersoccer_player_index');
-    }
-    if ($current_player_index === '' || $current_player_index === null) {
-        $current_player_index = $item->get_meta('Player Index');
-    }
+    $assignment = intersoccer_admin_resolve_item_player_assignment($item, $players);
+    $current_attendee = $assignment['attendee_name'];
+    $current_player_index = $assignment['legacy_index'];
     
     ?>
     <div class="player-assignment-dropdown" style="margin-top: 10px; padding: 10px; background: #f0f6fc; border: 1px solid #c3dafe; border-radius: 4px;">
@@ -3458,13 +3591,10 @@ function intersoccer_add_player_assignment_dropdown_admin($item_id, $item, $prod
             
             <?php foreach ($players as $index => $player) : 
                 $player_name = trim(($player['first_name'] ?? '') . ' ' . ($player['last_name'] ?? ''));
-                $selected = '';
-                
-                // Check if this player is currently assigned (by name or index)
-                if ($current_attendee === $player_name || $current_player_index == $index
-                    || ($current_player_id !== '' && !empty($player['player_id']) && $current_player_id === $player['player_id'])) {
-                    $selected = 'selected';
-                }
+                $option_value = !empty($player['player_id']) ? $player['player_id'] : $index;
+                $selected = ($assignment['option_value'] !== '' && (string) $option_value === (string) $assignment['option_value'])
+                    ? 'selected'
+                    : '';
                 
                 $player_dob = $player['dob'] ?? '';
                 $player_gender = $player['gender'] ?? '';
@@ -3482,7 +3612,6 @@ function intersoccer_add_player_assignment_dropdown_admin($item_id, $item, $prod
                     }
                     $display_info .= ')';
                 }
-                $option_value = !empty($player['player_id']) ? $player['player_id'] : $index;
                 ?>
                 <option value="<?php echo esc_attr($option_value); ?>" data-player-index="<?php echo esc_attr($index); ?>" <?php echo $selected; ?>>
                     <?php echo esc_html($display_info); ?>
@@ -3501,6 +3630,221 @@ function intersoccer_add_player_assignment_dropdown_admin($item_id, $item, $prod
         <?php endif; ?>
     </div>
     <?php
+}
+
+/**
+ * Normalize the selected child the same way order-line creation does.
+ *
+ * @param array<string,mixed> $player
+ * @return array{first_name:string,last_name:string,name:string,dob:string,gender:string,medical_conditions:string,player_id:string}
+ */
+function intersoccer_admin_selected_player_details(array $player) {
+    if (function_exists('intersoccer_format_player_details_row')) {
+        $details = intersoccer_format_player_details_row($player);
+    } else {
+        $gender = isset($player['gender']) ? trim((string) $player['gender']) : '';
+        if ($gender === '' && isset($player['player_gender'])) {
+            $gender = trim((string) $player['player_gender']);
+        }
+        $details = [
+            'first_name' => (string) ($player['first_name'] ?? ''),
+            'last_name' => (string) ($player['last_name'] ?? ''),
+            'name' => trim(($player['first_name'] ?? '') . ' ' . ($player['last_name'] ?? '')),
+            'dob' => (string) ($player['dob'] ?? ''),
+            'gender' => $gender,
+            'medical_conditions' => (string) ($player['medical_conditions'] ?? ''),
+            'player_id' => (string) ($player['player_id'] ?? ''),
+        ];
+    }
+
+    if (!is_array($details)) {
+        $details = [];
+    }
+
+    foreach (['name', 'dob', 'gender', 'medical_conditions', 'player_id'] as $field) {
+        $details[$field] = trim((string) ($details[$field] ?? ''));
+    }
+
+    return $details;
+}
+
+/**
+ * @param object $item Order line item.
+ * @param string $key
+ * @return bool
+ */
+function intersoccer_admin_order_item_meta_is_present($item, $key) {
+    if (!is_object($item) || !method_exists($item, 'get_meta')) {
+        return false;
+    }
+    $value = $item->get_meta($key, true);
+    return $value !== null && $value !== '';
+}
+
+/**
+ * Write a non-empty snapshot value, or remove the key when the selected child has none.
+ *
+ * @param object $item
+ * @param string $key
+ * @param mixed  $value
+ */
+function intersoccer_admin_put_or_drop_order_item_meta($item, $key, $value) {
+    if (!is_object($item) || !method_exists($item, 'update_meta_data')) {
+        return;
+    }
+    $text = is_scalar($value) ? trim((string) $value) : '';
+    if ($text !== '') {
+        $item->update_meta_data($key, $text);
+        return;
+    }
+    if (intersoccer_admin_order_item_meta_is_present($item, $key) && method_exists($item, 'delete_meta_data')) {
+        $item->delete_meta_data($key);
+    }
+}
+
+/**
+ * Alias keys for one snapshot field, excluding the canonical key.
+ *
+ * Seeds cover stored variants. Contract helpers add the same lists checkout and
+ * privacy redaction already treat as that field, when those helpers are loaded.
+ *
+ * @param string              $canonical
+ * @param array<int,string>   $seed
+ * @param string              $list_function
+ * @return array<int,string>
+ */
+function intersoccer_admin_player_switch_field_alias_keys($canonical, array $seed, $list_function) {
+    $keys = $seed;
+    if ($list_function !== '' && function_exists($list_function)) {
+        $listed = call_user_func($list_function);
+        if (is_array($listed)) {
+            $keys = array_merge($keys, $listed);
+        }
+    }
+    if (function_exists('intersoccer_pv_order_item_meta_canonical_key_variants')) {
+        $variants = intersoccer_pv_order_item_meta_canonical_key_variants($canonical);
+        if (is_array($variants)) {
+            $keys = array_merge($keys, $variants);
+        }
+    }
+
+    $out = [];
+    foreach ($keys as $key) {
+        $key = (string) $key;
+        if ($key === '' || $key === $canonical || isset($out[$key])) {
+            continue;
+        }
+        $out[$key] = $key;
+    }
+
+    return array_values($out);
+}
+
+/**
+ * On an admin player switch, persist only the selected child's assignment, DOB, gender, and medical snapshot.
+ *
+ * Non-empty values replace the previous child. Missing DOB, gender, and player UUIDs are removed,
+ * including hidden assignment ids and the gender keys a roster reader checks after Attendee Gender.
+ * Absent medical keeps the creation sentinel "None" on Medical Conditions; other medical aliases are removed.
+ * Callers must not use this for an empty or unchanged selection.
+ *
+ * @param object               $item
+ * @param array<string,mixed> $player
+ * @param int|string|null     $resolved_index
+ */
+function intersoccer_admin_apply_switched_player_item_meta($item, array $player, $resolved_index) {
+    if (!is_object($item) || !method_exists($item, 'update_meta_data')) {
+        return;
+    }
+
+    $details = intersoccer_admin_selected_player_details($player);
+
+    $item->update_meta_data('Assigned Attendee', $details['name']);
+    if (intersoccer_admin_order_item_meta_is_present($item, 'assigned_attendee')) {
+        intersoccer_admin_put_or_drop_order_item_meta($item, 'assigned_attendee', $details['name']);
+    }
+
+    $item->update_meta_data('assigned_player', $resolved_index);
+    $item->update_meta_data('_assigned_player', $resolved_index);
+    if ($resolved_index !== null && $resolved_index !== '') {
+        foreach (['Player Index', 'intersoccer_player_index'] as $index_alias) {
+            if (intersoccer_admin_order_item_meta_is_present($item, $index_alias)) {
+                $item->update_meta_data($index_alias, $resolved_index);
+            }
+        }
+    }
+
+    foreach (['assigned_player_id', '_assigned_player_id'] as $id_key) {
+        intersoccer_admin_put_or_drop_order_item_meta($item, $id_key, $details['player_id']);
+    }
+
+    intersoccer_admin_put_or_drop_order_item_meta($item, 'Attendee DOB', $details['dob']);
+    foreach (intersoccer_admin_player_switch_field_alias_keys(
+        'Attendee DOB',
+        [
+            'Player DOB',
+            'player_dob',
+            '_player_dob',
+            '_attendee_dob',
+            'Date de naissance',
+            'Geburtsdatum',
+            'Date de naissance du participant',
+            'Geburtsdatum des Teilnehmers',
+        ],
+        'intersoccer_sensitive_order_meta_dob_keys'
+    ) as $dob_alias) {
+        if (!intersoccer_admin_order_item_meta_is_present($item, $dob_alias)) {
+            continue;
+        }
+        intersoccer_admin_put_or_drop_order_item_meta($item, $dob_alias, $details['dob']);
+    }
+
+    intersoccer_admin_put_or_drop_order_item_meta($item, 'Attendee Gender', $details['gender']);
+    foreach (intersoccer_admin_player_switch_field_alias_keys(
+        'Attendee Gender',
+        [
+            'gender',
+            'Player Gender',
+            'player_gender',
+            '_attendee_gender',
+            '_player_gender',
+            'Genre du participant',
+            'Geschlecht des Teilnehmers',
+        ],
+        ''
+    ) as $gender_alias) {
+        if (!intersoccer_admin_order_item_meta_is_present($item, $gender_alias)) {
+            continue;
+        }
+        intersoccer_admin_put_or_drop_order_item_meta($item, $gender_alias, $details['gender']);
+    }
+
+    if (!empty($details['medical_conditions'])) {
+        $item->update_meta_data('Medical Conditions', $details['medical_conditions']);
+        $medical_alias_value = $details['medical_conditions'];
+    } else {
+        $item->update_meta_data('Medical Conditions', 'None');
+        $medical_alias_value = '';
+    }
+    foreach (intersoccer_admin_player_switch_field_alias_keys(
+        'Medical Conditions',
+        [
+            'Player Medical',
+            'medical_conditions',
+            '_medical_conditions',
+            'player_medical',
+            '_player_medical',
+            'Conditions médicales',
+            'Medizinische Angaben',
+            'Medizinische Bedingungen',
+        ],
+        'intersoccer_sensitive_order_meta_medical_keys'
+    ) as $medical_alias) {
+        if (!intersoccer_admin_order_item_meta_is_present($item, $medical_alias)) {
+            continue;
+        }
+        intersoccer_admin_put_or_drop_order_item_meta($item, $medical_alias, $medical_alias_value);
+    }
 }
 
 /**
@@ -3537,72 +3881,32 @@ function intersoccer_save_player_assignment_from_admin($order_id, $items) {
         if (!$item) {
             continue;
         }
-        
-        // Empty selection - clear assignment
-        if ($selected_index === '') {
-            $item->delete_meta_data('Assigned Attendee');
-            $item->delete_meta_data('intersoccer_player_index');
-            $item->delete_meta_data('Player Index');
-            $item->delete_meta_data('assigned_player');
-            $item->delete_meta_data('assigned_player_id');
-            $item->delete_meta_data('Attendee DOB');
-            $item->delete_meta_data('Attendee Gender');
-            $item->delete_meta_data('Medical Conditions');
-            $item->save();
-            
-            if (defined('WP_DEBUG') && WP_DEBUG) {
-                intersoccer_debug('InterSoccer: Cleared player assignment for order item ' . $item_id);
-            }
+
+        $default_assignment = intersoccer_admin_resolve_item_player_assignment($item, $players);
+        $selected_raw = (string) $selected_index;
+
+        if ($selected_raw === '') {
             continue;
         }
-        $selected_raw = (string) $selected_index;
-        $player = null;
-        $resolved_index = null;
 
-        if (preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', $selected_raw)
-            && function_exists('intersoccer_get_player_by_id')) {
-            $by_id = intersoccer_get_player_by_id($customer_id, $selected_raw);
-            if ($by_id !== null) {
-                $player = $by_id['player'];
-                $resolved_index = $by_id['key'];
-            }
-        } else {
-            $resolved_index = absint($selected_index);
-            if (isset($players[$resolved_index])) {
-                $player = $players[$resolved_index];
-            }
+        if (intersoccer_admin_player_assignment_unchanged($selected_raw, $default_assignment, $customer_id, $players)) {
+            continue;
         }
 
-        if (!is_array($player)) {
+        $posted = intersoccer_admin_resolve_posted_player_assignment($selected_raw, $customer_id, $players);
+        if ($posted === null) {
             if (defined('WP_DEBUG') && WP_DEBUG) {
                 intersoccer_debug('InterSoccer: Invalid player selection ' . $selected_raw . ' for customer ' . $customer_id);
             }
             continue;
         }
-        
+
+        $player = $posted['player'];
+        $resolved_index = $posted['index'];
         $player_name = trim(($player['first_name'] ?? '') . ' ' . ($player['last_name'] ?? ''));
-        
-        $item->update_meta_data('Assigned Attendee', $player_name);
-        $item->update_meta_data('assigned_player', $resolved_index);
-        if (!empty($player['player_id'])) {
-            $item->update_meta_data('assigned_player_id', $player['player_id']);
-        }
-        
-        // Update additional player details
-        if (!empty($player['dob'])) {
-            $item->update_meta_data('Attendee DOB', $player['dob']);
-        }
-        
-        if (!empty($player['gender'])) {
-            $item->update_meta_data('Attendee Gender', $player['gender']);
-        }
-        
-        if (!empty($player['medical_conditions'])) {
-            $item->update_meta_data('Medical Conditions', $player['medical_conditions']);
-        } else {
-            $item->update_meta_data('Medical Conditions', 'None');
-        }
-        
+
+        intersoccer_admin_apply_switched_player_item_meta($item, $player, $resolved_index);
+
         $item->save();
         
         if (defined('WP_DEBUG') && WP_DEBUG) {
